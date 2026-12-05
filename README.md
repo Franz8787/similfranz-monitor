@@ -159,6 +159,16 @@ Con una stampante 3D l'iPad diventa un monitor trasportabile: maniglia, schermo 
 cavi e sonde, sportello posteriore per la ricarica. I partecipanti lo afferrano, lo appoggiano accanto al
 manichino e ci collegano i cavi veri. File e istruzioni in [Stampa e monta il guscio](docs/04-guscio.md).
 
+<p align="center">
+  <img src="docs/img/guscio_moderno_01_eroe.jpg" width="80%" alt="Render del guscio moderno: scocca grigia, cornice, maniglia e tasche nere, schermo acceso con le tracce del monitor">
+</p>
+
+<!-- FOTO: il guscio moderno stampato, tre quarti frontale. File: docs/img/foto_guscio_moderno_fronte.jpg -->
+
+**Novità: il guscio moderno.** Scocca a cuneo, maniglia ad arco, tasche rigide a organizer per ECG, SpO2 e bracciale,
+tasca posteriore per la busta delle piastre, caricabatterie da fuori. File e istruzioni in
+[`stampa3d/guscio-moderno/`](stampa3d/guscio-moderno/README.md).
+
 ## Che cosa ti serve
 
 - **Un iPad mini di 1ª generazione** con iOS 9.3.5 o 9.3.6 per il monitor (modelli A1432, A1454, A1455)

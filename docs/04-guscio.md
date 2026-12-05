@@ -1,5 +1,9 @@
 # 4 · Stampa e monta il guscio (facoltativo)
 
+> **Novità: il guscio moderno.** Scocca a cuneo, tasche rigide a organizer, tasca posteriore per la busta delle
+> piastre, caricabatterie da fuori. File, stampa e montaggio in [`stampa3d/guscio-moderno/`](../stampa3d/guscio-moderno/README.md).
+> Questa pagina descrive il primo guscio, che resta disponibile.
+
 Il monitor funziona anche con l'iPad® appoggiato a un leggio. Ma un monitor da simulazione si prende per la
 maniglia, si sposta dal carrello al letto, si collega alle sonde: il guscio serve a questo. È il momento in cui
 l'iPad smette di sembrare un iPad.

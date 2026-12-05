@@ -5,6 +5,9 @@ tasche per sonde ed elettrodi. Lo schermo è inclinato di 5° all'indietro, il f
 
 Guida passo passo, con le immagini: [`docs/04-guscio.md`](../docs/04-guscio.md).
 
+C'è anche un secondo guscio, il **guscio moderno**, con tasche rigide e caricabatterie da fuori:
+[`guscio-moderno/`](guscio-moderno/README.md). Questa pagina descrive il primo.
+
 ## Misure
 
 | | mm |
