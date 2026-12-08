@@ -219,7 +219,25 @@ static NSString *Clip(NSString *s, UIFont *f, CGFloat w) {
     }
     double yy = _style == SFEcg12StyleB ? 20 : 18;
     if (head) { T(head, tx, yy, big, ink); yy += 15; }
-    for (NSInteger i = 0; i < (NSInteger)lines.count && i < maxL; i++) { T(Clip(lines[i], txt, S.width - tx - 180), tx, yy, txt, ink); yy += 11.5; }
+    // 08/12: accanto ai tasti Trasmetti/Chiudi (alti fino a y 60 della carta) la riga è più corta: va a capo invece di finirci sotto
+    CGFloat (^wAt)(double) = ^CGFloat(double y) { return S.width - tx - (y < 66 ? 362 : 12); };
+    (void)maxL;
+    for (NSInteger i = 0; i < (NSInteger)lines.count && yy <= HEAD - 2.5; i++) {
+        NSString *rest = lines[i];
+        while (rest.length && yy <= HEAD - 2.5) {
+            CGFloat w = wAt(yy); NSString *part = rest;
+            if ([rest sizeWithAttributes:@{NSFontAttributeName: txt}].width > w) {
+                NSRange cut = NSMakeRange(NSNotFound, 0);
+                for (NSUInteger k = rest.length; k > 1; k--) {
+                    unichar ch = [rest characterAtIndex:k - 1];
+                    if ((ch == ' ' || ch == ';' || ch == ',') && [[rest substringToIndex:k] sizeWithAttributes:@{NSFontAttributeName: txt}].width <= w) { cut = NSMakeRange(k, 0); break; }
+                }
+                part = cut.location == NSNotFound ? Clip(rest, txt, w) : [[rest substringToIndex:cut.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+                rest = cut.location == NSNotFound ? @"" : [[rest substringFromIndex:cut.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            } else rest = @"";
+            T(part, tx, yy, txt, ink); yy += 11.5;
+        }
+    }
     T(@"25 mm/s    10 mm/mV    0,05-150 Hz    50 Hz ~", gx, gy + gh + 11, small, ink);
     NSString *sim = @"Simulazione similFranz"; CGFloat sw = [sim sizeWithAttributes:@{NSFontAttributeName: small}].width;
     T(sim, gx + gw - sw, gy + gh + 11, small, ink);

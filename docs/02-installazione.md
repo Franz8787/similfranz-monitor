@@ -61,6 +61,12 @@ finestra, su Linux nel Terminale). Da lì in poi non la chiede più.
 
 **Controllo:** è andata se lo script finisce con `OK: … aggiornato a v…` e l'app si apre da sola sul dispositivo.
 
+**Tasto Home = SCARICA (solo monitor, facoltativo).** Alla fine di `./aggiorna.sh monitor` lo script chiede se
+installare **Cydia Substrate**: serve al piccolo modulo che trasforma il tasto Home dell'iPad nel tasto di scarica
+(solo con il monitor a schermo; tre pressioni rapide = Home normale). Rispondi `s`: lo scarica dal sito del suo
+autore (apt.saurik.com), ne controlla l'impronta e riavvia SpringBoard; sblocca l'iPad e riapri il monitor. Se
+rispondi no, il tasto Home resta quello di sempre; per attivarlo più avanti: `SIMILFRANZ_SUBSTRATE=si ./aggiorna.sh monitor`.
+
 > Sicurezza: `alpine` la conoscono tutti. Se il dispositivo resta su reti condivise, cambiala: con il dispositivo
 > collegato scrivi `monitor/scripts/ssh.sh` (o `controller/…`, `pocket/…`), poi `passwd`, scegli una password tua
 > e chiudi con `exit`. Gli script continuano a funzionare: usano la chiave, non la password.

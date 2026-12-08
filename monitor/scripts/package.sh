@@ -33,15 +33,30 @@ def info(name, mode, size=0, isdir=False):
     if isdir: ti.type = tarfile.DIRTYPE
     return ti
 
-POSTINST = """#!/bin/sh
-# aggiorna la cache delle icone di SpringBoard (uicache va eseguito come mobile su iOS 9)
+UICACHE = """# aggiorna la cache delle icone di SpringBoard (uicache va eseguito come mobile su iOS 9)
 if [ -x /usr/bin/uicache ]; then su mobile -c /usr/bin/uicache || /usr/bin/uicache || true; fi
+"""
+TWEAK = "/Library/MobileSubstrate/DynamicLibraries/SimilFranzHome.dylib"
+# tasto Home = SCARICA: il modulo entra in SpringBoard solo al suo riavvio. Lo riavviamo SOLO se il modulo è nuovo o
+# cambiato e Cydia Substrate è installato (altrimenti il file resta lì, innocuo, finché Substrate non arriva).
+PREINST = f"""#!/bin/sh
+rm -f /tmp/similfranz-home.prima; [ -f {TWEAK} ] && cp {TWEAK} /tmp/similfranz-home.prima
 exit 0
 """
-POSTRM = POSTINST
+POSTINST = f"""#!/bin/sh
+{UICACHE}
+CAMBIATO=1; [ -f /tmp/similfranz-home.prima ] && cmp -s /tmp/similfranz-home.prima {TWEAK} && CAMBIATO=0
+rm -f /tmp/similfranz-home.prima
+if [ "$CAMBIATO" = 1 ] && [ -e /Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate ]; then
+  echo "similFranz: tasto Home = SCARICA attivo dopo il riavvio di SpringBoard (fra 3 s)"
+  ( sleep 3; killall -9 SpringBoard ) >/dev/null 2>&1 &
+fi
+exit 0
+"""
+POSTRM = "#!/bin/sh\n" + UICACHE + "exit 0\n"
 
 def add_control(t):
-    for name, data, mode in [("./control", control, 0o644), ("./postinst", POSTINST, 0o755), ("./postrm", POSTRM, 0o755)]:
+    for name, data, mode in [("./control", control, 0o644), ("./preinst", PREINST, 0o755), ("./postinst", POSTINST, 0o755), ("./postrm", POSTRM, 0o755)]:
         b = data.encode(); t.addfile(info(name, mode, len(b)), io.BytesIO(b))
 
 def add_data(t):
@@ -51,6 +66,11 @@ def add_data(t):
     helper = os.path.join(root, "build", "similfranz-monitor-aggiorna")
     for d in ["./usr/", "./usr/libexec/"]: t.addfile(info(d, 0o755, isdir=True))
     with open(helper, "rb") as fh: t.addfile(info("./usr/libexec/similfranz-monitor-aggiorna", 0o4755, os.path.getsize(helper)), fh)
+    # modulo del tasto Home = SCARICA (lo carica Cydia Substrate in SpringBoard, solo con il monitor in primo piano)
+    for d in ["./Library/", "./Library/MobileSubstrate/", "./Library/MobileSubstrate/DynamicLibraries/"]:
+        t.addfile(info(d, 0o755, isdir=True))
+    for src, name in [(os.path.join(root, "build", "SimilFranzHome.dylib"), "SimilFranzHome.dylib"), (os.path.join(root, "tweak", "SimilFranzHome.plist"), "SimilFranzHome.plist")]:
+        with open(src, "rb") as fh: t.addfile(info("./Library/MobileSubstrate/DynamicLibraries/" + name, 0o644 if name.endswith("plist") else 0o755, os.path.getsize(src)), fh)
     base = "./Applications/SimulaFranz_Monitor.app"
     for dirpath, dirs, files in os.walk(app):
         dirs.sort()

@@ -15,18 +15,21 @@ del facilitatore**. Si parlano direttamente, anche dove il Wi-Fi® è un ricordo
 Nessun abbonamento, nessun account, nessun costo ricorrente.
 
 <p align="center">
-  <img src="docs/img/regia_coppia.jpg" width="80%" alt="Il monitor similFranz nel suo guscio e, accanto, il secondo iPad con la regia del facilitatore">
+  <img src="docs/img/foto_guscio_moderno_fronte.jpg" width="80%" alt="Foto del monitor similFranz nel guscio moderno stampato in 3D: cornice nera, etichetta rossa di scarica sul tasto Home, maniglia, scocca grigio chiaro, tasche con le etichette NIBP, ECG e SpO2">
 </p>
 <p align="center">
-  <a href="docs/img/regia_video.mp4"><img src="docs/img/regia_video_poster.jpg" width="62%" alt="Video in doppia visione: la regia conduce lo scenario e il monitor risponde in tempo reale (tocca per guardarlo)"></a><br>
-  <sub>Doppia visione, 16 secondi: dalla tachicardia alla FV, poi RCP. Tocca l'immagine per il video.</sub>
+  <a href="docs/img/clip_controller_tocco_fv_sul_monitor.mp4"><img src="docs/img/clip_controller_tocco_fv_sul_monitor_poster.jpg" width="80%" alt="Video: controller e monitor affiancati, un tocco su FV in regia e la fibrillazione che arriva sul monitor (tocca per guardarlo)"></a><br>
+  <sub>Un tocco in regia, e la FV arriva sul monitor come in un paziente vero. Tocca l'immagine per il video.</sub>
 </p>
+
+**Novità della 0.15.** Il guscio moderno con il **tasto Home che diventa SCARICA**; ECG a 12 derivazioni trasmesso
+alla Centrale Operativa con il referto simulato in regia; metronomo RCP per l'istruttore; FV con insorgenza
+realistica; bracciale e sonda sullo stesso braccio; controller ridisegnato con il tema chiaro.
+Tutte le immagini nella [pagina del progetto](https://franz8787.github.io/similfranz-monitor/#novita).
+
 <p align="center">
-  <img src="docs/img/guscio_studio_1_fronte.jpg" width="60%" alt="Il monitor similFranz nel suo guscio stampato in 3D, con lo schermo acceso: tracce ECG, pletismografia e valori numerici">
-</p>
-<p align="center">
-  <img src="docs/img/monitor_icu.png" width="49%" alt="Il monitor in layout ICU: ECG, pletismografia, pressione, capnografia e valori numerici">
-  <img src="docs/img/controller_regia.png" width="49%" alt="La regia del facilitatore: valori reali del paziente simulato, regolazione, sonde, scenario a fasi">
+  <img src="docs/img/n015_monitor_risposta_centrale_ricevuto.jpg" width="49%" alt="Sul monitor la risposta della Centrale Operativa al 12 derivazioni: Centralizzare il paziente, con il tasto Ricevuto">
+  <img src="docs/img/n015_controller_analizza_ecg.jpg" width="49%" alt="Nel controller l'analisi dell'ECG trasmesso con la risposta del cardiologo e i tasti per rispondere come centrale">
 </p>
 
 > **Solo per la simulazione sanitaria.** Non è un dispositivo medico, non misura e non eroga nulla:
@@ -160,13 +163,14 @@ cavi e sonde, sportello posteriore per la ricarica. I partecipanti lo afferrano,
 manichino e ci collegano i cavi veri. File e istruzioni in [Stampa e monta il guscio](docs/04-guscio.md).
 
 <p align="center">
-  <img src="docs/img/guscio_moderno_01_eroe.jpg" width="80%" alt="Render del guscio moderno: scocca grigia, cornice, maniglia e tasche nere, schermo acceso con le tracce del monitor">
+  <img src="docs/img/foto_guscio_moderno_retro.jpg" width="49%" alt="Foto del retro del guscio moderno: tasca posteriore con la fessura per le piastre, vano cavi, tasche laterali con i cavi ECG">
+  <img src="docs/img/foto_guscio_moderno_dettaglio.jpg" width="40%" alt="Foto ravvicinata dell'etichetta rossa con il fulmine sopra il tasto Home, che diventa il tasto SCARICA">
 </p>
 
-<!-- FOTO: il guscio moderno stampato, tre quarti frontale. File: docs/img/foto_guscio_moderno_fronte.jpg -->
-
-**Novità: il guscio moderno.** Scocca a cuneo, maniglia ad arco, tasche rigide a organizer per ECG, SpO2 e bracciale,
-tasca posteriore per la busta delle piastre, caricabatterie da fuori. File e istruzioni in
+**Il guscio moderno.** Schermo inclinato, maniglia, tasche aperte in alto per ECG, SpO2 e bracciale, tasca posteriore
+per la busta delle piastre, caricabatterie da fuori. Il **tasto Home dell'iPad diventa SCARICA**: chi defibrilla lo
+trova al tatto, con gli occhi sul paziente; per tornare alla Home servono tre pressioni rapide. Il modulo è nel
+pacchetto del monitor e usa Cydia Substrate, che `./aggiorna.sh monitor` ti propone di installare. File e istruzioni in
 [`stampa3d/guscio-moderno/`](stampa3d/guscio-moderno/README.md).
 
 ## Che cosa ti serve

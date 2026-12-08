@@ -52,6 +52,11 @@ xcrun clang -target armv7-apple-ios$MIN_IOS -isysroot "$SDK" -Os -Wall -DPKG='"i
   -DDEB='"/var/mobile/Library/Caches/similfranz-aggiornamento-monitor.deb"' -DLOG='"/var/mobile/Library/Caches/similfranz-aggiornamento-monitor.log"' \
   -DPROC='"SimulaFranz_Monitor"' -DSCHEME='"simulafranz-monitor://"' "$ROOT/helper/aggiorna.c" -o "$BUILD/similfranz-monitor-aggiorna" 2>&1 | grep -v "built for iOS Simulator" || true
 ldid -S "$BUILD/similfranz-monitor-aggiorna"
+echo "== modulo del tasto Home = SCARICA (SpringBoard, caricato da Cydia Substrate se installato)"
+xcrun clang -target armv7-apple-ios$MIN_IOS -isysroot "$SDK" -fobjc-arc -Os -g0 -dynamiclib -framework Foundation -framework UIKit \
+  "$ROOT/tweak/SFHomeTweak.m" -o "$BUILD/SimilFranzHome.dylib" 2>&1 | grep -v "built for iOS Simulator" || true
+[ -f "$BUILD/SimilFranzHome.dylib" ] || die "modulo del tasto Home non compilato"
+ldid -S "$BUILD/SimilFranzHome.dylib"
 echo "== bundle"
 plutil -convert binary1 -o "$APP/Info.plist" "$ROOT/assets/Info.plist"
 # la versione dell'app viene SOLO da "control" (la stessa che vede dpkg): così non possono divergere

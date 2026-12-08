@@ -1,7 +1,7 @@
 # Il guscio moderno
 
 Il secondo guscio del monitor similFranz per iPad mini® di 1ª generazione. Ha la stessa linea del guscio del monitor
-per Android: scocca a cuneo, maniglia ad arco, sportello sul dorso, due tasche laterali rigide aperte in alto, come
+per Android: scocca a cuneo, maniglia, sportello sul dorso, due tasche laterali rigide aperte in alto, come
 un organizer, e una tasca posteriore a due vani. Il caricabatterie si attacca da fuori, sul fianco destro, senza
 cavi dentro il guscio. Il guscio precedente resta disponibile in [`../stl/`](../stl/), con la sua guida
 [`docs/04-guscio.md`](../../docs/04-guscio.md).
@@ -10,24 +10,31 @@ cavi dentro il guscio. Il guscio precedente resta disponibile in [`../stl/`](../
   <img src="../../docs/img/guscio_moderno_01_eroe.jpg" width="90%" alt="Render del guscio moderno di tre quarti: scocca grigia, cornice, maniglia e tasche nere, schermo acceso con le tracce del monitor, etichette ECG, SpO2 e NIBP sulle tasche">
 </p>
 
-<!-- FOTO: guscio moderno stampato, tre quarti frontale, iPad acceso (stessa inquadratura del render qui sopra). File: docs/img/foto_guscio_moderno_fronte.jpg -->
+<p align="center"><img src="../../docs/img/foto_guscio_moderno_fronte.jpg" width="90%" alt="Foto del guscio moderno stampato: cornice nera con targhetta, etichetta rossa di scarica sul tasto Home, maniglia nera, scocca grigio chiaro, tasche nere con le etichette NIBP, ECG e SpO2"></p>
+
+<p align="center"><a href="../../docs/img/guscio_moderno_esploso.mp4"><img src="../../docs/img/guscio_moderno_esploso_poster.jpg" width="70%" alt="Montaggio esploso animato del guscio moderno (tocca per il video)"></a><br><sub>Il montaggio esploso: tocca l'immagine per il video.</sub></p>
 
 <p align="center">
   <img src="../../docs/img/guscio_moderno_02_retro.jpg" width="49%" alt="Render del retro: sportello sul dorso, tasca posteriore con la fessura per la busta delle piastre e il vano cavi con lo sportello, tasche laterali">
   <img src="../../docs/img/guscio_moderno_05_tasche_cavi.jpg" width="49%" alt="Render delle tasche con i cavi: il cavo ECG e il sensore SpO2 escono dalla tasca destra, il tubo del bracciale dalla tasca sinistra">
 </p>
 
-<!-- FOTO: retro del guscio stampato con la tasca posteriore e lo sportello aperto. File: docs/img/foto_guscio_moderno_retro.jpg -->
-<!-- FOTO: tasche laterali con cavi ECG, sensore SpO2 e bracciale NIBP veri. File: docs/img/foto_guscio_moderno_tasche.jpg -->
+<p align="center">
+  <img src="../../docs/img/foto_guscio_moderno_retro.jpg" width="49%" alt="Foto del retro: tasca posteriore con la fessura per la busta delle piastre e il vano cavi, tasche laterali">
+  <img src="../../docs/img/foto_guscio_moderno_tasche.jpg" width="40%" alt="Foto della tasca laterale con il cavo ECG arrotolato">
+</p>
 
 <p align="center">
   <img src="../../docs/img/guscio_moderno_04_scarica_targhetta.jpg" width="49%" alt="Render ravvicinato: il contorno rosso con il fulmine attorno al tasto Home e la targhetta similFranz MONITOR sotto lo schermo">
   <img src="../../docs/img/guscio_moderno_03_lato.jpg" width="49%" alt="Render di lato: lo schermo inclinato, la maniglia e la tasca laterale destra che gira attorno al dorso">
 </p>
 
-<!-- FOTO: dettaglio del tasto Home con il contorno rosso e la targhetta, sul pezzo stampato. File: docs/img/foto_guscio_moderno_dettaglio.jpg -->
+<p align="center"><img src="../../docs/img/foto_guscio_moderno_dettaglio.jpg" width="50%" alt="Foto: l'etichetta rossa con il fulmine sopra il tasto Home"></p>
 
-<sub>Render del modello 3D. Le foto del guscio stampato arriveranno a breve.</sub>
+L'etichetta rossa sopra il tasto Home non è solo un segno: con il modulo del monitor (nel pacchetto, serve Cydia
+Substrate, vedi [installazione](../../docs/02-installazione.md)) il tasto Home diventa il **tasto SCARICA**.
+
+<sub>Foto del guscio stampato e render del modello 3D.</sub>
 
 ## Misure
 

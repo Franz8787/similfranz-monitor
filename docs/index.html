@@ -103,6 +103,19 @@ b { font-weight: 700; }
 .sub h3 { font-size: clamp(1.5rem, 2.4vw, 2rem); }
 
 /* schede: tutte uguali */
+.feats { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.feats li { display: grid; gap: 6px; padding: 18px 0; border-top: 1px solid var(--line); align-content: start; }
+.feats li:last-child { border-bottom: 1px solid var(--line); }
+.room .feats li { border-color: var(--room-line); }
+.feats h3 { font-size: 1.12rem; }
+.feats p { color: var(--muted); font-size: 1rem; }
+.room .feats p { color: var(--room-muted); }
+
+.feats.row3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 clamp(20px, 3vw, 40px); }
+.feats.row3 li { border-bottom: 1px solid var(--line); }
+.room .feats.row3 li { border-color: var(--room-line); }
+@media (max-width: 900px) { .feats.row3 { grid-template-columns: 1fr; } .feats.row3 li + li { border-top: 0; } }
+video.hover-play { cursor: pointer; aspect-ratio: 16 / 9; object-fit: cover; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 26px; display: grid; gap: 10px; align-content: start; }
 .paper .card { background: var(--bg); }
 .room .card { background: rgba(255,255,255,.035); border-color: var(--room-line); }
@@ -346,7 +359,7 @@ footer details p { margin: 8px 0 14px; }
   <span class="pg" aria-hidden="true"></span>
   <a class="hub" href="https://franz8787.github.io/similfranz/" title="Torna all'ecosistema similFranz"><b>←</b> <strong>similFranz</strong> <em>ecosistema</em></a>
   <span class="mon" aria-hidden="true"><canvas></canvas></span>
-  <div class="sec"><a href="#monitor">Monitor</a><a href="#regia">Regia</a><a href="#scenari">Scenari</a><a href="#debriefing">Debriefing</a><a href="#guscio">Guscio</a><a href="#guida">Guida</a></div>
+  <div class="sec"><a href="#novita">Novità</a><a href="#monitor">Monitor</a><a href="#regia">Regia</a><a href="#scenari">Scenari</a><a href="#debriefing">Debriefing</a><a href="#guscio">Guscio</a><a href="#guida">Guida</a></div>
   <div class="rgt"><nav class="seg" aria-label="Gli strumenti similFranz"><a href="https://franz8787.github.io/similfranz-saturimetro/" style="--a:#5fd4ff" title="Saturimetro: SpO₂, polso e pletismografia su iPod touch®"><i></i><span class="l">Saturimetro</span><span class="s">Sat</span></a><a href="https://franz8787.github.io/similfranz-monitor/" aria-current="page" style="--a:#46f2a0" title="Monitor iOS: Monitor-defibrillatore su iPad mini®"><i></i><span class="l">Monitor su iOS</span><span class="s">iOS</span></a><a href="https://franz8787.github.io/similfranz-monitor-android/" style="--a:#ffbe5c" title="Monitor Android: Monitor-defibrillatore su tablet Android™"><i></i><span class="l">Monitor su Android</span><span class="s">Android</span></a></nav><a class="cta" href="#come">Costruiscilo</a></div>
 </div>
 <style>.nav{display:none!important}</style>
@@ -416,8 +429,8 @@ requestAnimationFrame(function(n){last=n;step(n)});
       <p class="safety">Solo per la simulazione sanitaria: non è un dispositivo medico, non misura e non eroga nulla.</p>
     </div>
     <figure class="shot">
-      <div class="frame"><video src="img/regia_video.mp4" poster="img/regia_video_poster.jpg" autoplay muted loop playsinline aria-label="Il monitor similFranz nel suo guscio e, accanto, la regia del facilitatore: lo scenario passa dalla tachicardia alla fibrillazione ventricolare e alla RCP"></video></div>
-      <figcaption>Doppia visione: la regia conduce lo scenario, il monitor risponde in tempo reale.</figcaption>
+      <div class="frame"><video src="img/guscio_moderno_giro.mp4" poster="img/guscio_moderno_giro_poster.jpg" autoplay muted loop playsinline aria-label="Il monitor similFranz nel guscio moderno che gira su sé stesso: schermo acceso, maniglia, tasche per ECG, SpO2 e bracciale"></video></div>
+      <figcaption>Il guscio moderno: un monitor da trasporto, con il tasto di scarica vero. <a href="#novita">Le novità della 0.15</a></figcaption>
     </figure>
     <div class="facts">
       <div><b>2 iPad</b><span>il monitor per i partecipanti, la regia per te</span></div>
@@ -427,6 +440,40 @@ requestAnimationFrame(function(n){last=n;step(n)});
     </div>
   </div>
 </header>
+
+<!-- ================= NOVITÀ 0.15 ================= -->
+<section class="band paper" id="novita">
+  <div class="container">
+    <div class="head">
+      <span class="eyebrow regia">Novità della versione 0.15</span>
+      <h2>Più vicino al lavoro vero, dal territorio al letto del paziente.</h2>
+      <p class="lead">Tutte provate sui due iPad prima di arrivare qui.</p>
+    </div>
+    <figure class="shot"><div class="frame"><video class="hover-play" src="img/clip_ecg12d_trasmissione_risposta_centrale.mp4" poster="img/clip_ecg12d_trasmissione_risposta_centrale_poster.jpg" muted loop playsinline preload="none" aria-label="Sul monitor extraH la carta a 12 derivazioni con STEMI inferiore viene trasmessa alla Centrale; in regia il referto simulato e la risposta; sul monitor compare «Centralizzare il paziente» con il tasto Ricevuto"></video></div><figcaption><b>ECG a 12 derivazioni alla Centrale Operativa</b> · dalla carta sul monitor alla risposta della centrale, passando per la regia.</figcaption></figure>
+    <div class="g3 gap-top">
+      <figure class="shot"><div class="frame screen"><img src="img/n015_monitor_extrah_ecg12d_stemi.jpg" alt="Carta dell'ECG a 12 derivazioni su extraH: STEMI inferiore, misure e referto, tasti Trasmetti e Chiudi" loading="lazy"></div><figcaption><b>La carta</b> · misure, referto, Trasmetti.</figcaption></figure>
+      <figure class="shot"><div class="frame screen"><img src="img/n015_controller_analizza_ecg.jpg" alt="Nel controller l'analisi dell'ECG trasmesso: risposta del cardiologo, misure, reperti con la miniatura, tasti per rispondere come centrale" loading="lazy"></div><figcaption><b>Analizza ECG</b> · in regia il referto simulato dalla carta trasmessa.</figcaption></figure>
+      <figure class="shot"><div class="frame screen"><img src="img/n015_monitor_risposta_centrale_ricevuto.jpg" alt="Sul monitor la fascia verde della Centrale Operativa: «Centralizzare il paziente, Emodinamica allertata, sala 1» con il tasto Ricevuto" loading="lazy"></div><figcaption><b>La risposta</b> · su due righe, con «Ricevuto»; il tempo finisce nel registro.</figcaption></figure>
+    </div>
+    <ul class="feats row3 gap-top">
+      <li><h3>Il metronomo dell'istruttore</h3><p>LED a tempo, fascia 100–120, «Batti il tempo» per misurare chi comprime e «Riporta al monitor»: pressione arteriosa ed EtCO₂ seguono la frequenza vera.</p></li>
+      <li><h3>Fibrillazione credibile</h3><p>Grossolana, fine o automatica, subito sotto i ritmi. Il monitor la fa arrivare con un'insorgenza realistica, non come un interruttore.</p></li>
+      <li><h3>Il lato conta</h3><p>Bracciale in misura sullo stesso braccio della sonda: la pletismografia si appiattisce, l'arteria si smorza, e la regia te lo dice.</p></li>
+    </ul>
+    <div class="g2 gap-top">
+      <figure class="shot"><div class="frame screen"><img src="img/n015_controller_metronomo_rcp.jpg" alt="Il metronomo RCP nel controller: LED verde a 120 al minuto, frequenza misurata 94 troppo lenta, tasto Riporta al monitor" loading="lazy"></div><figcaption><b>Metronomo RCP</b> · solo per te: i partecipanti non lo vedono.</figcaption></figure>
+      <figure class="shot"><div class="frame"><video class="hover-play" src="img/clip_controller_tocco_fv_sul_monitor.mp4" poster="img/clip_controller_tocco_fv_sul_monitor_poster.jpg" muted loop playsinline preload="none" aria-label="Controller e monitor affiancati: un tocco su Fibrillazione ventricolare in regia e il monitor che passa alla FV con l'insorgenza realistica"></video></div><figcaption><b>Un tocco in regia</b> · e la FV arriva sul monitor come in un paziente vero.</figcaption></figure>
+      <figure class="shot"><div class="frame screen"><img src="img/n015_monitor_icu_nibp_stesso_braccio_spo2.jpg" alt="Layout ICU con la pletismografia piatta e l'avviso «SpO2: NIBP stesso braccio» durante la misura della pressione" loading="lazy"></div><figcaption><b>Bracciale e sonda sullo stesso braccio</b> · segnale perso durante la misura.</figcaption></figure>
+      <figure class="shot"><div class="frame screen"><img src="img/n015_controller_avviso_bracciale_stesso_braccio.jpg" alt="Nel controller l'avviso: bracciale sullo stesso braccio della SpO2, segnale perso durante la misura" loading="lazy"></div><figcaption><b>In regia</b> · l'avviso, con il lato di ogni sonda.</figcaption></figure>
+    </div>
+    <div class="sub"><span class="eyebrow regia">La regia, chiara o scura</span><h3>Controller ridisegnato, regia web alla pari.</h3><p class="note">Barra di stato in alto con batterie, volume e collegamento; menu ☰; tema chiaro accanto a quello scuro, con contrasti a norma. I tasti del volume chiedono se regolare il controller o il monitor. La regia web dal computer fa le stesse cose del controller, con gli stessi temi.</p></div>
+    <div class="g2">
+      <figure class="shot"><div class="frame"><img src="img/n015_regia_web_tema_chiaro.jpg" alt="Regia web dal computer con il tema chiaro: tessere dei valori, pannello del ritmo, registro" loading="lazy"></div><figcaption><b>Regia web</b> · tema chiaro.</figcaption></figure>
+      <figure class="shot"><div class="frame"><img src="img/n015_regia_web_tema_scuro.jpg" alt="Regia web dal computer con il tema scuro" loading="lazy"></div><figcaption><b>Regia web</b> · tema scuro.</figcaption></figure>
+    </div>
+    <p class="note after">In arrivo, già nel codice e ancora in prova: farmaci con latenza e durata, TPSV e flutter con l'effetto dell'adenosina, allarmi con la melodia IEC 60601-1-8, tempi critici nel debriefing, aggiornamento con un clic da internet. <a href="https://github.com/Franz8787/similfranz-monitor/releases">Note di versione</a>.</p>
+  </div>
+</section>
 
 <!-- ================= MONITOR ================= -->
 <section class="band" id="monitor">
@@ -543,39 +590,46 @@ requestAnimationFrame(function(n){last=n;step(n)});
 <section class="band" id="guscio">
   <div class="container">
     <div class="head">
-      <span class="eyebrow">Il guscio</span>
-      <h2>Ce n'è uno in quasi ogni cassetto.</h2>
-      <p class="lead">In dieci anni Apple® ha venduto oltre 500 milioni di iPad. Il mini è arrivato nel 2012: tre milioni di iPad in tre giorni, due su tre mini secondo gli analisti. Dal 2016 è fermo a iOS 9, e per molti è diventato un soprammobile.</p>
-      <p class="note">Per la simulazione è perfetto: uno schermo da 7,9 pollici, un altoparlante, il Wi-Fi e una batteria che regge una sessione. Ogni iPad che torna in sala è un dispositivo in meno tra i 62 milioni di tonnellate di rifiuti elettronici prodotti in un anno.</p>
-    </div>
-    <figure class="shot"><div class="frame wide"><img src="img/foto_monitor_fronte.jpg" alt="Foto del prototipo vero: il monitor nel guscio stampato in 3D, cornice grigia, scocca verde acqua e maniglia rossa, schermo acceso" loading="lazy"></div></figure>
-    <div class="g2 gap-top">
-      <figure class="shot"><div class="frame square"><img src="img/foto_monitor_lato.jpg" alt="Il prototipo vero visto di lato, con il pulsante di accensione rosso" loading="lazy"></div></figure>
-      <figure class="shot"><div class="frame square"><img src="img/foto_guscio_stampa.jpg" alt="La scocca del guscio mentre si stampa sulla stampante 3D" loading="lazy"></div></figure>
-      <figure class="shot"><div class="frame"><img src="img/guscio_studio_1_fronte.jpg" alt="Il guscio stampato in 3D con l'iPad acceso: maniglia, tasche laterali per sonde e cavi" loading="lazy"></div></figure>
-      <figure class="shot"><div class="frame"><img src="img/guscio_blueprint_esploso.png" alt="Disegno tecnico dell'esploso del guscio stampato in 3D, con i nomi delle parti" loading="lazy"></div></figure>
-    </div>
-    <p class="note after">In alto il prototipo vero, stampato in casa; sotto il render e il disegno tecnico. Con una stampante 3D diventa un monitor trasportabile: <a href="https://github.com/Franz8787/similfranz-monitor/blob/main/docs/04-guscio.md">il guscio</a>.</p>
-    <p class="note small after">Fonti: Apple, settembre 2020 (<a href="https://appleinsider.com/articles/20/09/15/apple-has-sold-a-total-of-500-million-ipads-in-the-last-10-years">AppleInsider</a>); lancio dell'iPad mini (<a href="https://fortune.com/2012/11/05/apples-3-million-ipad-weekend-what-the-analysts-are-saying/">Fortune</a>); <a href="https://unitar.org/index.php/about/news-stories/press/global-e-waste-monitor-2024-electronic-waste-rising-five-times-faster-documented-e-waste-recycling">Global E-waste Monitor 2024</a>. Apple non pubblica le vendite per modello.</p>
-
-    <!-- Guscio moderno: render del modello 3D; le foto del pezzo stampato vanno nei segnaposto FOTO -->
-    <div class="sub" id="guscio-moderno">
       <span class="eyebrow">Novità · il guscio moderno</span>
-      <h3>Tasche rigide, caricabatterie da fuori.</h3>
-      <p class="note">Scocca a cuneo, maniglia ad arco, due tasche laterali aperte in alto come un organizer: ECG e SpO2 a destra, il bracciale a sinistra. Dietro, la fessura per la busta delle piastre e un vano cavi con lo sportello. Il caricabatterie si attacca dal fianco, senza aprire nulla. Venti inserti a caldo M3, tutto in PETG.</p>
+      <h2>Lo prendi per la maniglia e lo porti in sala.</h2>
+      <p class="lead">Un iPad mini® nel suo guscio stampato in 3D: schermo inclinato, maniglia, tasche per ECG, SpO₂ e bracciale, la busta delle piastre dietro. Sul tavolo o sul carrello sembra un monitor da trasporto, e si usa come tale.</p>
     </div>
-    <figure class="shot"><div class="frame"><img src="img/guscio_moderno_01_eroe.jpg" alt="Render del guscio moderno di tre quarti: scocca grigia, cornice, maniglia e tasche nere, schermo acceso con le tracce del monitor, etichette ECG, SpO2 e NIBP sulle tasche" loading="lazy"></div></figure>
-    <!-- FOTO: guscio moderno stampato, tre quarti frontale, iPad acceso. File: img/foto_guscio_moderno_fronte.jpg (stesso riquadro, al posto del render o accanto) -->
+    <figure class="shot"><div class="frame wide"><img src="img/foto_guscio_moderno_fronte.jpg" alt="Foto del guscio moderno stampato: cornice nera con la targhetta similFranz MONITOR, etichetta rossa di scarica sopra il tasto Home, maniglia nera, scocca grigio chiaro, tasche laterali nere con le etichette NIBP, ECG e SpO2" loading="lazy"></div><figcaption><b>Stampato in casa</b> · PETG grigio e nero, etichette a colori a incasso.</figcaption></figure>
     <div class="g2 gap-top">
-      <figure class="shot"><div class="frame"><img src="img/guscio_moderno_02_retro.jpg" alt="Render del retro: sportello sul dorso, tasca posteriore con la fessura per la busta delle piastre e il vano cavi con lo sportello" loading="lazy"></div><figcaption><b>Dietro.</b> La busta delle piastre in piedi nella fessura, i cavi nel vano con lo sportello.</figcaption></figure>
-      <figure class="shot"><div class="frame"><img src="img/guscio_moderno_05_tasche_cavi.jpg" alt="Render delle tasche con i cavi: il cavo ECG e il sensore SpO2 escono dalla tasca destra" loading="lazy"></div><figcaption><b>Le tasche.</b> Cavi e sonde veri a portata di mano, ognuno nel suo vano.</figcaption></figure>
-      <!-- FOTO: retro del guscio stampato con la tasca posteriore. File: img/foto_guscio_moderno_retro.jpg -->
-      <!-- FOTO: tasche laterali con cavi ECG, sensore SpO2 e bracciale veri. File: img/foto_guscio_moderno_tasche.jpg -->
-      <figure class="shot"><div class="frame"><img src="img/guscio_moderno_04_scarica_targhetta.jpg" alt="Render ravvicinato: il contorno rosso con il fulmine attorno al tasto Home e la targhetta similFranz MONITOR" loading="lazy"></div><figcaption><b>I dettagli.</b> Contorno rosso sul tasto Home, targhetta ed etichette stampate a parte, a filo.</figcaption></figure>
-      <figure class="shot"><div class="frame"><img src="img/guscio_moderno_03_lato.jpg" alt="Render di lato: lo schermo inclinato, la maniglia e la tasca laterale destra" loading="lazy"></div><figcaption><b>Di lato.</b> Schermo inclinato, appoggio largo: 330 × 179 × 196 mm, circa 1,3 kg con l'iPad®.</figcaption></figure>
-      <!-- FOTO: dettaglio del tasto Home e della targhetta sul pezzo stampato. File: img/foto_guscio_moderno_dettaglio.jpg -->
+      <figure class="shot"><div class="frame"><video class="hover-play" src="img/guscio_moderno_giro.mp4" poster="img/guscio_moderno_giro_poster.jpg" muted loop playsinline preload="none" aria-label="Render del guscio moderno che gira su sé stesso: fronte con lo schermo acceso, fianco, tasche e retro"></video></div><figcaption><b>Tutt'intorno</b> · passa sopra con il mouse e gira.</figcaption></figure>
+      <figure class="shot"><div class="frame"><video class="hover-play" src="img/guscio_moderno_esploso.mp4" poster="img/guscio_moderno_esploso_poster.jpg" muted loop playsinline preload="none" aria-label="Montaggio esploso animato: cornice, iPad, scocca, sportello, maniglia e tasche si separano e si rimontano"></video></div><figcaption><b>Come si monta</b> · i pezzi si separano lungo gli assi di montaggio.</figcaption></figure>
+      <figure class="shot"><div class="frame"><img src="img/foto_guscio_moderno_retro.jpg" alt="Foto del retro: sportello con le feritoie, tasca posteriore con la fessura per la busta delle piastre e il vano cavi chiuso, tasca sinistra con i cavi ECG" loading="lazy"></div><figcaption><b>Dietro</b> · la busta delle piastre in piedi nella fessura, i cavi nel vano con lo sportello.</figcaption></figure>
+      <figure class="shot"><div class="frame"><img src="img/foto_guscio_moderno_tasche.jpg" alt="Foto ravvicinata della tasca laterale con il cavo ECG arrotolato e le clip colorate degli elettrodi" loading="lazy"></div><figcaption><b>Le tasche</b> · cavi e sonde veri, ognuno nel suo vano, aperti in alto come un organizer.</figcaption></figure>
     </div>
-    <p class="note after">Render del modello 3D; le foto del guscio stampato arriveranno a breve. STL, materiali, inserti a caldo e montaggio: <a href="https://github.com/Franz8787/similfranz-monitor/blob/main/stampa3d/guscio-moderno/README.md">il guscio moderno</a>. Modelli 3D CC BY-NC 4.0.</p>
+
+    <div class="sub" id="tasto-scarica"><span class="eyebrow">In mano</span><h3>Si usa come un defibrillatore, non come un tablet.</h3><p class="lead">Chi defibrilla guarda il paziente e la squadra, non il dispositivo: dichiara la scarica, controlla che nessuno tocchi, e il dito trova il tasto da solo. Su un vetro liscio questo non si allena, perché per premere bisogna guardare lo schermo. I simulatori di monitor che conosciamo, sia quelli venduti come dispositivo sia le app per tablet, si comandano solo a sfioramento. Qui il tasto Home dell'iPad diventa il tasto SCARICA, con l'etichetta rossa sulla cornice: un tasto vero, che si sente sotto il dito.</p></div>
+    <ul class="feats row3">
+      <li><h3>Scarica senza guardare</h3><p>Il tasto Home preme SCARICA su tutti i layout, nell'istante in cui lo premi. In cardioversione lo tieni premuto finché arriva l'onda R, come sul dispositivo vero.</p></li>
+      <li><h3>Nessuno esce per sbaglio</h3><p>Funziona solo con il monitor a schermo. Per tornare alla Home dell'iPad servono tre pressioni rapide; alla seconda compare un avviso rosso.</p></li>
+      <li><h3>La scarica si sente</h3><p>Sul monitor lo scatto dei relè. In regia il controller lo ripete a ogni scarica e cardioversione: chi conduce sa che cosa è appena successo.</p></li>
+    </ul>
+    <div class="g2 gap-top">
+      <figure class="shot"><div class="frame"><img src="img/foto_guscio_moderno_dettaglio.jpg" alt="Foto ravvicinata: l'etichetta rossa con il fulmine sopra il tasto Home dell'iPad, accanto le etichette ECG e SpO2 della tasca destra" loading="lazy"></div><figcaption><b>Il tasto SCARICA</b> · l'etichetta rossa con il fulmine sopra il tasto Home.</figcaption></figure>
+      <figure class="shot"><div class="frame screen"><img src="img/n015_monitor_avviso_home.jpg" alt="Sul monitor l'avviso rosso che compare alla seconda pressione rapida del tasto Home" loading="lazy"></div><figcaption><b>Uscita protetta</b> · un avviso rosso prima di uscire.</figcaption></figure>
+    </div>
+    <p class="note after">Il tasto Home = SCARICA è un piccolo modulo, già nel pacchetto del monitor, che ha bisogno di Cydia Substrate: <code>./aggiorna.sh monitor</code> te lo propone e lo scarica dal sito del suo autore. Senza, il tasto Home fa quello che fa sempre.</p>
+
+    <div class="g3 gap-top">
+      <div class="card"><span class="tag">Carica</span><h3>Da fuori, senza aprire</h3><p>Il cavo Lightning® si infila nel fianco destro: nessun cavo dentro il guscio.</p></div>
+      <div class="card"><span class="tag">Stampa</span><h3>PETG, ugello 0,6</h3><p>Pezzi che appoggiano sul piatto, supporti solo dove serve. Viti M3 su inserti a caldo.</p></div>
+      <div class="card"><span class="tag">Misure</span><h3>330 × 179 × 196 mm</h3><p>Circa 1,3 kg con l'iPad. Serve un piatto da almeno 220 × 220 mm.</p></div>
+    </div>
+    <p class="note after">STL, materiali, inserti a caldo e montaggio: <a href="https://github.com/Franz8787/similfranz-monitor/blob/main/stampa3d/guscio-moderno/README.md">il guscio moderno</a>. Modelli 3D CC BY-NC 4.0.</p>
+
+    <div class="sub"><span class="eyebrow">Perché l'iPad mini</span><h3>Ce n'è uno in quasi ogni cassetto.</h3>
+      <p class="note">In dieci anni Apple® ha venduto oltre 500 milioni di iPad. Il mini è arrivato nel 2012: tre milioni di iPad in tre giorni, due su tre mini secondo gli analisti. Dal 2016 è fermo a iOS 9, e per molti è diventato un soprammobile. Per la simulazione è perfetto: uno schermo da 7,9 pollici, un altoparlante, il Wi-Fi e una batteria che regge una sessione. Ogni iPad che torna in sala è un dispositivo in meno tra i 62 milioni di tonnellate di rifiuti elettronici prodotti in un anno.</p></div>
+    <div class="g3">
+      <figure class="shot"><div class="frame square"><img src="img/foto_monitor_fronte.jpg" alt="Il primo prototipo: cornice grigia, scocca verde acqua e maniglia rossa, schermo acceso" loading="lazy"></div><figcaption><b>Il primo guscio</b> · ancora disponibile, più semplice da stampare.</figcaption></figure>
+      <figure class="shot"><div class="frame square"><img src="img/foto_guscio_stampa.jpg" alt="La scocca del primo guscio mentre si stampa sulla stampante 3D" loading="lazy"></div></figure>
+      <figure class="shot"><div class="frame square"><img src="img/guscio_blueprint_esploso.png" alt="Disegno tecnico dell'esploso del primo guscio, con i nomi delle parti" loading="lazy"></div></figure>
+    </div>
+    <p class="note after">Il primo guscio: <a href="https://github.com/Franz8787/similfranz-monitor/blob/main/docs/04-guscio.md">la guida</a>.</p>
+    <p class="note small after">Fonti: Apple, settembre 2020 (<a href="https://appleinsider.com/articles/20/09/15/apple-has-sold-a-total-of-500-million-ipads-in-the-last-10-years">AppleInsider</a>); lancio dell'iPad mini (<a href="https://fortune.com/2012/11/05/apples-3-million-ipad-weekend-what-the-analysts-are-saying/">Fortune</a>); <a href="https://unitar.org/index.php/about/news-stories/press/global-e-waste-monitor-2024-electronic-waste-rising-five-times-faster-documented-e-waste-recycling">Global E-waste Monitor 2024</a>. Apple non pubblica le vendite per modello.</p>
   </div>
 </section>
 
@@ -727,6 +781,13 @@ requestAnimationFrame(function(n){last=n;step(n)});
     });
   }
 })();
+</script>
+<script>
+// video «hover»: col mouse partono passandoci sopra; sugli schermi a tocco partono quando sono in vista
+(function(){var v=[].slice.call(document.querySelectorAll('video.hover-play'));if(!v.length)return;
+var hover=window.matchMedia('(hover: hover)').matches;
+v.forEach(function(el){if(hover){el.addEventListener('mouseenter',function(){el.play().catch(function(){})});el.addEventListener('mouseleave',function(){el.pause()});}});
+if(!hover&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting)e.target.play().catch(function(){});else e.target.pause();})},{threshold:.6});v.forEach(function(el){io.observe(el)});}})();
 </script>
 </body>
 </html>
