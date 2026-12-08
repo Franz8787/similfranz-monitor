@@ -68,14 +68,6 @@ Tutte le immagini nella [pagina del progetto](https://franz8787.github.io/similf
 Per le simulazioni volanti (*in situ*, in reparto, durante un corso affollato) c'è **similFranz Pocket**,
 su un iPod touch® di 5ª generazione: un'app sola, verticale, da usare con il pollice mentre osservi il gruppo.
 
-<p align="center">
-  <img src="docs/img/pocket_coppia.jpg" width="70%" alt="Il monitor similFranz nel suo guscio e, davanti, l'iPod touch con la regia tascabile: la rotella della frequenza cardiaca">
-</p>
-<p align="center">
-  <a href="docs/img/pocket_video.mp4"><img src="docs/img/pocket_video_poster.jpg" width="62%" alt="Video: dal Pocket la frequenza sale in 10 secondi, la saturazione scende, poi fibrillazione ventricolare; il monitor risponde (tocca per guardarlo)"></a><br>
-  <sub>Il Pocket in azione, velocità 2×: la FC sale a 124 in 10 s, la SpO₂ scende a 86, poi FV. Tocca l'immagine per il video.</sub>
-</p>
-
 - **La rotella.** Tocchi il parametro e lo giri: piano cambia di un'unità, veloce fa salti più grandi, e ogni
   scatto fa un clic. Intorno l'arco del valore, il pallino dove stai andando, la tacca dove sei adesso.
 - **I valori clinici a un tocco.** Sotto la rotella, i valori che usi davvero: FC 40, 60, 100, 140…, PA 80/45 o 160/95.
@@ -87,10 +79,6 @@ su un iPod touch® di 5ª generazione: un'app sola, verticale, da usare con il p
   <img src="docs/img/pocket_rotella.png" width="24%" alt="similFranz Pocket: la rotella della frequenza cardiaca con una modifica in coda da avviare in 30 secondi">
   <img src="docs/img/pocket_sonde.png" width="24%" alt="similFranz Pocket: le sonde, collegate o staccate con un tocco">
   <img src="docs/img/pocket_comando.png" width="24%" alt="similFranz Pocket: avviso chiaro quando un'altra regia prende il comando, con il pulsante Riprendi">
-</p>
-
-<p align="center">
-  <img src="docs/img/regia_trio.jpg" width="80%" alt="Il monitor similFranz con le due regie: l'iPad del controller e l'iPod touch del Pocket">
 </p>
 
 **Più regie, nessun conflitto.** Web app, iPad e iPod® possono essere collegati insieme. Comanda una regia alla volta,
@@ -148,30 +136,19 @@ Il numero di iPad mini di prima generazione è una stima: Apple non pubblica le 
 ## Un guscio che lo rende un monitor
 
 <p align="center">
-  <img src="docs/img/foto_monitor_fronte.jpg" width="49%" alt="Foto del prototipo vero: il monitor nel guscio stampato in 3D, cornice grigia, scocca verde acqua e maniglia rossa, schermo acceso nel layout extraH">
-  <img src="docs/img/foto_monitor_lato.jpg" width="42%" alt="Foto del prototipo vero visto di lato: scocca verde acqua con il pulsante di accensione rosso e le aperture per i cavi">
+  <img src="docs/img/guscio_moderno_01_eroe.jpg" width="80%" alt="Render del guscio: scocca grigio chiaro, cornice, maniglia e tasche nere, schermo acceso con le tracce del monitor, etichette NIBP, ECG e SpO2">
 </p>
-<p align="center"><sub>Il prototipo vero, stampato in casa: i colori sono quelli dei filamenti che avevo sul piatto.</sub></p>
-
 <p align="center">
-  <img src="docs/img/guscio_esploso_1.jpg" width="49%" alt="Esploso del guscio: cornice, iPad mini, scocca, sportello, maniglia e tasche">
-  <img src="docs/img/guscio_blueprint_esploso.png" width="49%" alt="Disegno tecnico dell'esploso del guscio, con i nomi delle parti">
-</p>
-
-Con una stampante 3D l'iPad diventa un monitor trasportabile: maniglia, schermo inclinato, tasche in TPU per
-cavi e sonde, sportello posteriore per la ricarica. I partecipanti lo afferrano, lo appoggiano accanto al
-manichino e ci collegano i cavi veri. File e istruzioni in [Stampa e monta il guscio](docs/04-guscio.md).
-
-<p align="center">
-  <img src="docs/img/foto_guscio_moderno_retro.jpg" width="49%" alt="Foto del retro del guscio moderno: tasca posteriore con la fessura per le piastre, vano cavi, tasche laterali con i cavi ECG">
+  <img src="docs/img/foto_guscio_moderno_retro.jpg" width="49%" alt="Foto del retro del guscio: tasca posteriore con la fessura per le piastre, vano cavi, tasche laterali con i cavi ECG">
   <img src="docs/img/foto_guscio_moderno_dettaglio.jpg" width="40%" alt="Foto ravvicinata dell'etichetta rossa con il fulmine sopra il tasto Home, che diventa il tasto SCARICA">
 </p>
 
-**Il guscio moderno.** Schermo inclinato, maniglia, tasche aperte in alto per ECG, SpO2 e bracciale, tasca posteriore
-per la busta delle piastre, caricabatterie da fuori. Il **tasto Home dell'iPad diventa SCARICA**: chi defibrilla lo
-trova al tatto, con gli occhi sul paziente; per tornare alla Home servono tre pressioni rapide. Il modulo è nel
-pacchetto del monitor e usa Cydia Substrate, che `./aggiorna.sh monitor` ti propone di installare. File e istruzioni in
-[`stampa3d/guscio-moderno/`](stampa3d/guscio-moderno/README.md).
+Con una stampante 3D l'iPad diventa un monitor da trasporto: schermo inclinato, maniglia, tasche aperte in alto per
+ECG, SpO2 e bracciale, tasca posteriore per la busta delle piastre, caricabatterie da fuori. I partecipanti lo
+afferrano, lo appoggiano accanto al manichino e ci collegano i cavi veri. Il **tasto Home dell'iPad diventa SCARICA**:
+chi defibrilla lo trova al tatto, con gli occhi sul paziente; per tornare alla Home servono tre pressioni rapide. Il
+modulo è nel pacchetto del monitor e usa Cydia Substrate, che `./aggiorna.sh monitor` ti propone di installare.
+STL e istruzioni in [`stampa3d/`](stampa3d/README.md).
 
 ## Che cosa ti serve
 
@@ -188,7 +165,7 @@ Account sviluppatore, abbonamenti, internet durante l'uso: zero.
 1. [Sblocca l'iPad](docs/01-jailbreak.md): una volta sola, dal browser dell'iPad.
 2. [Installa da zero](docs/02-installazione.md): un comando dal computer per ogni dispositivo, con il cavo.
 3. [Porta lo scenario in sala](docs/03-uso.md): collegamento, regia, scenari a fasi, debriefing.
-4. [Stampa e monta il guscio](docs/04-guscio.md): quando vuoi che sembri, e si maneggi, come un monitor.
+4. [Stampa e monta il guscio](stampa3d/README.md): quando vuoi che sembri, e si maneggi, come un monitor.
 
 Poi: [Aggiorna](docs/05-aggiornamenti.md), dalla regia web, senza cavi.
 
