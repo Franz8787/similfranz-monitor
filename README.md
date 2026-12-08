@@ -68,6 +68,10 @@ Tutte le immagini nella [pagina del progetto](https://franz8787.github.io/similf
 Per le simulazioni volanti (*in situ*, in reparto, durante un corso affollato) c'è **similFranz Pocket**,
 su un iPod touch® di 5ª generazione: un'app sola, verticale, da usare con il pollice mentre osservi il gruppo.
 
+<p align="center">
+  <img src="docs/img/pocket_coppia.jpg" width="80%" alt="Il monitor similFranz nel guscio con l'iPod touch del Pocket davanti">
+</p>
+
 - **La rotella.** Tocchi il parametro e lo giri: piano cambia di un'unità, veloce fa salti più grandi, e ogni
   scatto fa un clic. Intorno l'arco del valore, il pallino dove stai andando, la tacca dove sei adesso.
 - **I valori clinici a un tocco.** Sotto la rotella, i valori che usi davvero: FC 40, 60, 100, 140…, PA 80/45 o 160/95.
@@ -79,6 +83,10 @@ su un iPod touch® di 5ª generazione: un'app sola, verticale, da usare con il p
   <img src="docs/img/pocket_rotella.png" width="24%" alt="similFranz Pocket: la rotella della frequenza cardiaca con una modifica in coda da avviare in 30 secondi">
   <img src="docs/img/pocket_sonde.png" width="24%" alt="similFranz Pocket: le sonde, collegate o staccate con un tocco">
   <img src="docs/img/pocket_comando.png" width="24%" alt="similFranz Pocket: avviso chiaro quando un'altra regia prende il comando, con il pulsante Riprendi">
+</p>
+
+<p align="center">
+  <img src="docs/img/regia_trio.jpg" width="80%" alt="Il monitor similFranz nel guscio con le due regie: l'iPad del controller e l'iPod touch del Pocket">
 </p>
 
 **Più regie, nessun conflitto.** Web app, iPad e iPod® possono essere collegati insieme. Comanda una regia alla volta,
