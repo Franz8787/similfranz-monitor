@@ -2,8 +2,10 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <AVFoundation/AVFoundation.h>
 #include <pthread.h>
+#import <QuartzCore/QuartzCore.h>
 #include <math.h>
 #import "SFLog.h"
+#import "SFAlarmProfiles.h"
 
 #define SR        22050.0
 #define FRAMES    384          // ~17 ms per buffer: bip del battito in sincrono con il QRS (latenza ~50 ms)
@@ -18,7 +20,7 @@ typedef struct {
     long pos, len;             // campioni
     double attack, release;    // campioni
     double decayTau;           // per rumore: costante di decadimento (campioni)
-    double harm3;              // ampiezza armonica (timbro allarme)
+    double harm2, harm3;       // armoniche (timbro del bip del profilo)
     double lp;                 // stato filtro
     BOOL click;
 } Voice;
@@ -39,7 +41,15 @@ typedef struct {
     // defibrillatore
     NSInteger _dTone; double _dProg, _dPhase, _dEnv; long _dPos;
     double _gain[SFVolCount];          // volumi per canale
+    SFSoundProfile _prof;              // profilo sonoro del layout (melodie d'allarme, bip del battito)
+    NSString *_profLayout;
+    // AUDIT BATTERIA (05/12): coda in pausa dopo kIdlePause s di silenzio (mediaserverd ~15 % di CPU anche senza suoni);
+    // riparte al primo suono. _paused solo sul main thread, _lastAudible scritto dal thread audio
+    BOOL _paused;
+    volatile double _lastAudible;
 }
+
+static const double kIdlePause = 6.0;   // > un battito a 10/min: il bip del QRS non trova quasi mai la coda in pausa
 
 #pragma mark - Avvio
 
@@ -47,6 +57,7 @@ typedef struct {
     if ((self = [super init])) {
         pthread_mutex_init(&_lock, NULL);
         _rng = 22222; _master = 0.7;
+        _prof = SFSoundProfileForLayout(@"generic_icu");
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
         for (int c = 0; c < SFVolCount; c++) {
             id v = [ud objectForKey:[NSString stringWithFormat:@"sf_vol_%d", c]];
@@ -58,16 +69,81 @@ typedef struct {
 
 static void SFCallback(void *user, AudioQueueRef q, AudioQueueBufferRef buf);
 
+#pragma mark - Sessione audio unica (iPAD 05/12)
+
+static __weak SoundEngine *gSFEngine;
+static BOOL gSFMic, gSFRestartPending, gSFObservers;
+
+// Playback: suona anche con l'interruttore laterale in "silenzioso" (come un monitor reale). Con la Sala: PlayAndRecord,
+// mescolato, sull'altoparlante (mai il ricevitore dell'orecchio, che sull'iPad non c'è ma abbasserebbe il percorso).
++ (void)applySession {
+    @synchronized ([SoundEngine class]) {
+        AVAudioSession *as = [AVAudioSession sharedInstance];
+        NSError *e = nil;
+        BOOL ok = gSFMic ? [as setCategory:AVAudioSessionCategoryPlayAndRecord
+                                withOptions:AVAudioSessionCategoryOptionMixWithOthers | AVAudioSessionCategoryOptionDefaultToSpeaker error:&e]
+                         : [as setCategory:AVAudioSessionCategoryPlayback error:&e];
+        if (!ok) SFLog(@"audio: setCategory errore %@", e);
+        if (![as setActive:YES error:&e]) SFLog(@"audio: setActive errore %@", e);
+        if (gSFMic && ![as overrideOutputAudioPort:AVAudioSessionPortOverrideSpeaker error:&e]) SFLog(@"audio: override altoparlante errore %@", e);
+        SFLog(@"audio: sessione %@ route=%@ volume di sistema=%.2f", gSFMic ? @"PlayAndRecord (Sala)" : @"Playback",
+              as.currentRoute.outputs.firstObject.portType, as.outputVolume);
+    }
+}
+
++ (void)setRecordingMode:(BOOL)mic {
+    @synchronized ([SoundEngine class]) { gSFMic = mic; }
+    [self applySession];
+    [self scheduleRestart:mic ? @"sala: microfono acceso" : @"sala: microfono spento"];
+}
+
+// riavvio dell'AudioQueue sul main thread, raccolto: più notifiche ravvicinate = un solo riavvio
++ (void)scheduleRestart:(NSString *)why {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (gSFRestartPending) return;
+        gSFRestartPending = YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            gSFRestartPending = NO;
+            SoundEngine *e = gSFEngine; if (!e) return;
+            SFLog(@"audio: riavvio dell'AudioQueue (%@)", why);
+            [e stop]; [e start];
+        });
+    });
+}
+
++ (void)installObservers {
+    if (gSFObservers) return;
+    gSFObservers = YES;
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+        NSUInteger type = [n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
+        SFLog(@"audio: interruzione %@", type == AVAudioSessionInterruptionTypeBegan ? @"iniziata" : @"finita");
+        if (type == AVAudioSessionInterruptionTypeEnded) { [SoundEngine applySession]; [SoundEngine scheduleRestart:@"fine interruzione"]; }
+    }];
+    [nc addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+        NSUInteger reason = [n.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
+        AVAudioSession *as = [AVAudioSession sharedInstance];
+        NSString *port = as.currentRoute.outputs.firstObject.portType;
+        SFLog(@"audio: cambio di percorso (motivo %lu) route=%@", (unsigned long)reason, port);
+        if (reason == AVAudioSessionRouteChangeReasonRouteConfigurationChange) return;
+        // con la Sala accesa l'uscita deve restare l'altoparlante (non il ricevitore)
+        if (gSFMic && [port isEqualToString:AVAudioSessionPortBuiltInReceiver]) [as overrideOutputAudioPort:AVAudioSessionPortOverrideSpeaker error:NULL];
+        SoundEngine *e = gSFEngine;
+        UInt32 running = 0, sz = sizeof(running);
+        if (e && e->_queue) AudioQueueGetProperty(e->_queue, kAudioQueueProperty_IsRunning, &running, &sz);
+        if (!running) [SoundEngine scheduleRestart:@"cambio di percorso"];
+    }];
+    [nc addObserverForName:AVAudioSessionMediaServicesWereResetNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+        SFLog(@"audio: servizi multimediali riavviati dal sistema");
+        [SoundEngine applySession]; [SoundEngine scheduleRestart:@"servizi multimediali"];
+    }];
+}
+
 - (BOOL)start {
     if (_running) return YES;
-    NSError *err = nil;
-    AVAudioSession *session = [AVAudioSession sharedInstance];
-    // Playback: suona anche con l'interruttore laterale in "silenzioso" (come un monitor reale)
-    if (![session setCategory:AVAudioSessionCategoryPlayback error:&err])
-        SFLog(@"audio: setCategory errore %@", err);
-    if (![session setActive:YES error:&err])
-        SFLog(@"audio: setActive errore %@", err);
-    SFLog(@"audio: route=%@ volume di sistema=%.2f", session.currentRoute.outputs.firstObject.portType, session.outputVolume);
+    gSFEngine = self;
+    [SoundEngine installObservers];
+    [SoundEngine applySession];
 
     AudioStreamBasicDescription f = {0};
     f.mSampleRate = SR;
@@ -83,17 +159,35 @@ static void SFCallback(void *user, AudioQueueRef q, AudioQueueBufferRef buf);
     }
     AudioQueueSetParameter(_queue, kAudioQueueParam_Volume, 1.0);
     st = AudioQueueStart(_queue, NULL);
-    if (st != noErr) { _lastError = [NSString stringWithFormat:@"AudioQueueStart %d", (int)st]; SFLog(@"audio: %@", _lastError); return NO; }
-    _running = YES; _lastError = nil;
+    if (st != noErr) { _lastError = [NSString stringWithFormat:@"AudioQueueStart %d", (int)st]; SFLog(@"audio: %@", _lastError);
+                       AudioQueueDispose(_queue, true); _queue = NULL; return NO; }
+    _running = YES; _lastError = nil; _paused = NO; _lastAudible = CACurrentMediaTime();
     SFLog(@"audio: AudioQueue avviata (%.0f Hz)", SR);
     return YES;
 }
 
 - (void)stop {
-    if (!_running) return;
+    if (!_queue) { _running = NO; return; }
     AudioQueueStop(_queue, true);
     AudioQueueDispose(_queue, true);
-    _queue = NULL; _running = NO;
+    _queue = NULL; _running = NO; _paused = NO;
+}
+
+// AUDIT BATTERIA (05/12): pausa della coda dopo kIdlePause s senza suoni (chiamata dal main thread 4 volte al secondo)
+- (void)idleTick:(double)now {
+    if (!_running || _paused || !_queue) return;
+    if (now - _lastAudible < kIdlePause) return;
+    if (AudioQueuePause(_queue) == noErr) _paused = YES;
+}
+
+// primo suono dopo la pausa: la coda riparte (sul main thread; i comandi arrivano già da lì)
+- (void)wake {
+    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ [self wake]; }); return; }
+    _lastAudible = CACurrentMediaTime();
+    if (!_paused || !_queue) return;
+    _paused = NO;
+    OSStatus st = AudioQueueStart(_queue, NULL);
+    if (st != noErr) { SFLog(@"audio: ripresa dalla pausa fallita (%d)", (int)st); [SoundEngine scheduleRestart:@"ripresa dalla pausa"]; }
 }
 
 - (void)dealloc { [self stop]; pthread_mutex_destroy(&_lock); }
@@ -107,12 +201,36 @@ static void SFCallback(void *user, AudioQueueRef q, AudioQueueBufferRef buf);
     pthread_mutex_lock(&_lock);
     for (int i = 0; i < MAXVOICE; i++) if (_voices[i].kind == 0) { _voices[i] = v; break; }
     pthread_mutex_unlock(&_lock);
+    [self wake];
 }
 
 + (double)beepFrequencyForSpO2:(NSInteger)spo2 {
     // ~1/3 di semitono per punto di SpO2: 100% = 880 Hz, 90% ≈ 698 Hz, 80% ≈ 554 Hz, 70% ≈ 440 Hz
     double s = MAX(50, MIN(100, spo2));
     return 880.0 * pow(2.0, (s - 100.0) / 30.0);
+}
+
+// profilo sonoro del layout attivo: melodie d'allarme e bip del battito come il dispositivo (SFAlarmProfiles)
+- (void)setLayoutProfile:(NSString *)layout {
+    if (layout == _profLayout || [layout isEqualToString:_profLayout]) return;
+    SFSoundProfile p = SFSoundProfileForLayout(layout);
+    pthread_mutex_lock(&_lock);
+    BOOL changed = strcmp(p.key, _prof.key) != 0;
+    _prof = p; if (changed) _alarmPos = 0;
+    pthread_mutex_unlock(&_lock);
+    _profLayout = [layout copy];
+    if (changed) SFLog(@"audio: profilo sonoro %s (layout %@)", p.key, layout);
+}
+- (NSString *)profileKey { pthread_mutex_lock(&_lock); NSString *k = [NSString stringWithUTF8String:_prof.key]; pthread_mutex_unlock(&_lock); return k; }
+- (SFSoundProfile)profile { pthread_mutex_lock(&_lock); SFSoundProfile p = _prof; pthread_mutex_unlock(&_lock); return p; }
+
+- (void)beatBeepFromECG:(BOOL)ecg spo2:(NSInteger)spo2 valid:(BOOL)valid {
+    pthread_mutex_lock(&_lock); SFSoundProfile p = _prof; pthread_mutex_unlock(&_lock);
+    Voice v = {0};
+    v.kind = VTone; v.freq = SFProfileBeepHz(&p, spo2, valid); v.amp = 0.45 * _gain[ecg ? SFVolBeepECG : SFVolBeepSpO2];
+    v.harm2 = p.qrsHarm2; v.harm3 = p.qrsHarm3;
+    v.len = (long)(p.qrsSec * SR); v.attack = 0.004 * SR; v.release = MIN(0.025, p.qrsSec * 0.4) * SR;
+    [self addVoice:v];
 }
 
 - (double)gainFor:(SFVolChannel)c { return (c >= 0 && c < SFVolCount) ? _gain[c] : 1.0; }
@@ -137,12 +255,14 @@ static void SFCallback(void *user, AudioQueueRef q, AudioQueueBufferRef buf);
     pthread_mutex_lock(&_lock);
     if (alarm != _alarm) { _alarm = alarm; _alarmPos = 0; }
     pthread_mutex_unlock(&_lock);
+    if (alarm != SFAlarmSoundNone) [self wake];
 }
 
 - (void)setPumpRunning:(BOOL)running pressure:(double)mmHg {
     pthread_mutex_lock(&_lock);
     _pump = running; _pumpPressure = mmHg;
     pthread_mutex_unlock(&_lock);
+    if (running) [self wake];
 }
 
 - (void)valveStep {
@@ -164,16 +284,27 @@ static void SFCallback(void *user, AudioQueueRef q, AudioQueueBufferRef buf);
     if (mode != _dTone) _dPos = 0;
     _dTone = mode; _dProg = MAX(0, MIN(1, progress));
     pthread_mutex_unlock(&_lock);
+    if (mode != 0) [self wake];
 }
 
-- (void)shockSound {
+// ANDROID (guscio 25/11): «cia-clack» dei relè (uno scatto secco e chiaro, subito dopo quello più forte e pieno) con il tonfo
+- (void)scatto:(double)amp sec:(double)sec tau:(double)tau {
     Voice v = {0};
-    v.kind = VNoise; v.amp = 0.55 * _gain[SFVolMonitor]; v.len = (long)(0.35 * SR);
-    v.attack = 0.001 * SR; v.release = 0.1 * SR; v.decayTau = 0.09 * SR; v.click = YES;
+    v.kind = VNoise; v.amp = amp * _gain[SFVolMonitor]; v.len = (long)(sec * SR);
+    v.attack = 0.0005 * SR; v.release = 0.02 * SR; v.decayTau = tau * SR; v.click = YES;
     [self addVoice:v];
+}
+- (void)colpo:(double)hz amp:(double)amp sec:(double)sec {
     Voice t = {0};
-    t.kind = VTone; t.freq = 70; t.amp = 0.5 * _gain[SFVolMonitor]; t.len = (long)(0.25 * SR); t.attack = 0.002 * SR; t.release = 0.15 * SR;
+    t.kind = VTone; t.freq = hz; t.amp = amp * _gain[SFVolMonitor]; t.len = (long)(sec * SR); t.attack = 0.001 * SR; t.release = sec * 0.7 * SR;
     [self addVoice:t];
+}
+- (void)shockSound {
+    [self scatto:0.55 sec:0.07 tau:0.012]; [self colpo:2100 amp:0.16 sec:0.03];                         // «cia»
+    __weak SoundEngine *me = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.085 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [me scatto:0.95 sec:0.30 tau:0.045]; [me colpo:180 amp:0.45 sec:0.09]; [me colpo:70 amp:0.6 sec:0.26];   // «clack» + tonfo
+    });
 }
 
 - (void)metronomeTick {
@@ -182,6 +313,28 @@ static void SFCallback(void *user, AudioQueueRef q, AudioQueueBufferRef buf);
     [self addVoice:v];
 }
 
+// ANDROID (guasti 22/11): «cip» del dispositivo SPENTO con un malfunzionamento (diverso dal bip del battito e dal metronomo)
+- (void)faultChirp {
+    Voice v = {0};
+    v.kind = VTone; v.freq = 2900; v.amp = 0.30 * _gain[SFVolMonitor]; v.len = (long)(0.07 * SR); v.attack = 0.002 * SR; v.release = 0.03 * SR;
+    [self addVoice:v];
+}
+// ANDROID (suoni 25/11): trasmissione dell'ECG, risposta della centrale, errore
+- (void)blip:(double)hz sec:(double)sec amp:(double)amp {
+    Voice v = {0};
+    v.kind = VTone; v.freq = hz; v.amp = amp * _gain[SFVolMonitor]; v.len = (long)(sec * SR); v.attack = 0.003 * SR; v.release = 0.03 * SR;
+    [self addVoice:v];
+}
+- (void)blip:(double)hz sec:(double)sec amp:(double)amp after:(double)delay {
+    if (delay <= 0) { [self blip:hz sec:sec amp:amp]; return; }
+    __weak SoundEngine *me = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [me blip:hz sec:sec amp:amp]; });
+}
+- (void)txProgress { [self blip:1400 sec:0.07 amp:0.22]; [self blip:1900 sec:0.07 amp:0.22 after:0.11]; }
+- (void)txDone { [self blip:880 sec:0.12 amp:0.34]; [self blip:1175 sec:0.12 amp:0.34 after:0.14]; [self blip:1568 sec:0.22 amp:0.36 after:0.28]; }
+- (void)rxChime { for (int k = 0; k < 2; k++) { [self blip:1320 sec:0.22 amp:0.5 after:0.75 * k]; [self blip:990 sec:0.34 amp:0.5 after:0.75 * k + 0.26]; } }
+- (void)errorBuzz { for (int k = 0; k < 2; k++) { [self blip:196 sec:0.16 amp:0.5 after:0.22 * k]; [self blip:294 sec:0.16 amp:0.3 after:0.22 * k]; } }
+
 #pragma mark - Sintesi (thread audio)
 
 static inline double noise(unsigned int *s) {
@@ -189,35 +342,12 @@ static inline double noise(unsigned int *s) {
     return ((*s >> 9) / (double)(1u << 23)) * 2.0 - 1.0;
 }
 
-// Cadenze allarme: elenco di (inizio s, durata s, freq Hz); periodo totale
-typedef struct { double t, d, f; } Pulse;
-static const Pulse kHigh[] = { {0,.12,960},{.20,.12,960},{.40,.12,960},{.85,.12,960},{1.05,.12,960} };   // 3+2 (alta priorità)
-static const Pulse kMed[]  = { {0,.20,660},{.32,.20,660},{.64,.20,660} };                               // 3 impulsi (media)
-static const Pulse kLow[]  = { {0,.22,520},{.40,.22,520} };                                             // 2 impulsi (bassa)
-
-static double alarmSample(SFAlarmSound a, long pos) {
-    const Pulse *p; int n; double period;
-    switch (a) {
-        case SFAlarmSoundHigh:   p = kHigh; n = 5; period = 6.0; break;
-        case SFAlarmSoundMedium: p = kMed;  n = 3; period = 8.0; break;
-        case SFAlarmSoundLow:    p = kLow;  n = 2; period = 16.0; break;
-        default: return 0;
-    }
-    double t = fmod(pos / SR, period);
-    for (int i = 0; i < n; i++) {
-        double x = t - p[i].t;
-        if (x >= 0 && x < p[i].d) {
-            double env = MIN(1.0, MIN(x, p[i].d - x) / 0.012);
-            double w = 2 * M_PI * p[i].f * x;
-            return env * 0.42 * (sin(w) + 0.35 * sin(3 * w) + 0.15 * sin(5 * w)) / 1.5;
-        }
-    }
-    return 0;
-}
+// Melodie d'allarme: dal profilo sonoro del layout (SFAlarmProfiles: impulsi, timbro, periodo di ripetizione)
 
 - (void)render:(int16_t *)out frames:(UInt32)n {
     pthread_mutex_lock(&_lock);
     double master = _master;
+    BOOL audible = NO;
     for (UInt32 i = 0; i < n; i++) {
         double s = 0;
         // voci (bip e valvola)
@@ -229,7 +359,9 @@ static double alarmSample(SFAlarmSound a, long pos) {
             long left = v->len - v->pos;
             if (left < v->release) env *= MAX(0.0, left / v->release);
             if (v->kind == VTone) {
-                s += v->amp * env * sin(v->phase);
+                s += v->amp * env * (v->harm2 || v->harm3
+                     ? (sin(v->phase) + v->harm2 * sin(2 * v->phase) + v->harm3 * sin(3 * v->phase)) / (1 + v->harm2 + v->harm3)
+                     : sin(v->phase));
                 v->phase += 2 * M_PI * v->freq / SR;
             } else {
                 // sibilo dell'aria: rumore filtrato passa-alto (lp sottratto) con decadimento
@@ -264,13 +396,15 @@ static double alarmSample(SFAlarmSound a, long pos) {
             _dPos++;
         }
         // allarme
-        if (_alarm != SFAlarmSoundNone) { s += _gain[SFVolAlarm] * alarmSample(_alarm, _alarmPos); _alarmPos++; }
+        if (_alarm != SFAlarmSoundNone) { s += _gain[SFVolAlarm] * _prof.gain * SFProfileAlarmSample(&_prof, (int)_alarm, _alarmPos / SR); _alarmPos++; }
 
         s *= master;
         if (s > 1) s = 1; if (s < -1) s = -1;
         out[i] = (int16_t)(s * 30000);
+        if (out[i]) audible = YES;
     }
     pthread_mutex_unlock(&_lock);
+    if (audible || _pump || _dTone || _alarm != SFAlarmSoundNone) _lastAudible = CACurrentMediaTime();
 }
 
 static void SFCallback(void *user, AudioQueueRef q, AudioQueueBufferRef buf) {

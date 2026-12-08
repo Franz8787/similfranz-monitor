@@ -10,6 +10,7 @@ typedef NS_ENUM(NSInteger, SFLinkState) { SFLinkIdle = 0, SFLinkConnecting, SFLi
 @property (nonatomic, copy) NSString *name;        // es. "Monitor iPadFranzmini"
 @property (nonatomic, copy) NSString *deviceId;    // es. "monitor-01"
 @property (nonatomic, copy) NSString *version;
+@property (nonatomic, copy) NSDictionary<NSString *, NSString *> *info;   // discoveryInfo completo (es. "ip", "port" se il monitor li annuncia)
 @end
 
 @interface SFLink : NSObject
@@ -28,4 +29,13 @@ typedef NS_ENUM(NSInteger, SFLinkState) { SFLinkIdle = 0, SFLinkConnecting, SFLi
 // status 0 = nessuna risposta (collegamento caduto o tempo scaduto). Completion sul main thread.
 - (void)request:(NSString *)method path:(NSString *)path headers:(NSDictionary *)headers body:(NSDictionary *)body
      completion:(void (^)(NSInteger status, NSDictionary *body))done;
+// «Sala» (04/12/2026): flusso in diretta sul collegamento diretto. Si manda una richiesta GET normale con in più
+// "stream": <nome>; un monitor che sa farlo risponde {"status":200,"body":{"stream":<nome>}} e apre un flusso Multipeer
+// (startStreamWithName:<nome>) con i byte del corpo HTTP (MJPEG multipart o PCM). stream = nil se non è arrivato:
+// status = quello della risposta (0 = nessuna risposta/flusso entro 5 s; 200 con body senza "stream" = monitor che non
+// sa mandare flussi sul collegamento diretto). Completion sul main thread. Lo stream si apre e si chiude da chi lo usa.
+- (void)openStream:(NSString *)path headers:(NSDictionary *)headers
+        completion:(void (^)(NSInputStream *stream, NSInteger status, NSDictionary *body))done;
+@property (nonatomic, readonly, copy) NSDictionary<NSString *, NSString *> *connectedInfo;   // discoveryInfo del monitor collegato
+@property (nonatomic, readonly) NSInteger sessionGen;            // cresce a ogni sessione nuova (la Sala si chiude se cambia)
 @end

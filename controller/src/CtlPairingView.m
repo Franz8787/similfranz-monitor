@@ -13,8 +13,8 @@
         _m = model; _digits = [NSMutableString string];
         self.backgroundColor = CTL_BG;
         UILabel *brand = CtlLabel(CGRectMake(0, 44, f.size.width, 44), @"", 34, YES, CTL_INK); brand.textAlignment = NSTextAlignmentCenter;
-        NSMutableAttributedString *t = [[NSMutableAttributedString alloc] initWithString:@"similFranz" attributes:@{NSFontAttributeName: [UIFont fontWithName:@"AvenirNext-DemiBold" size:36] ?: [UIFont boldSystemFontOfSize:36], NSForegroundColorAttributeName: CTL_INK}];
-        [t appendAttributedString:[[NSAttributedString alloc] initWithString:@" Controller" attributes:@{NSFontAttributeName: [UIFont fontWithName:@"AvenirNext-UltraLight" size:36] ?: [UIFont systemFontOfSize:36], NSForegroundColorAttributeName: CTL_TINT}]];
+        NSMutableAttributedString *t = [[NSMutableAttributedString alloc] initWithString:@"similFranz" attributes:@{NSFontAttributeName: [UIFont fontWithName:@"AvenirNext-DemiBold" size:36] ?: [UIFont boldSystemFontOfSize:CtlFS(36)], NSForegroundColorAttributeName: CTL_INK}];
+        [t appendAttributedString:[[NSAttributedString alloc] initWithString:@" Controller" attributes:@{NSFontAttributeName: [UIFont fontWithName:@"AvenirNext-UltraLight" size:36] ?: [UIFont systemFontOfSize:CtlFS(36)], NSForegroundColorAttributeName: CTL_TINT}]];
         brand.attributedText = t; brand.tag = 4242; [self addSubview:brand];
         _card = CtlCard(CGRectMake((f.size.width - 560) / 2, 112, 560, 580)); [self addSubview:_card];
         _title = CtlLabel(CGRectMake(28, 22, 504, 30), @"", 23, YES, CTL_INK); [_card addSubview:_title];
@@ -52,7 +52,7 @@
             [_body addSubview:b]; y += 82;
         }
         if (!mons.count) {
-            UIActivityIndicatorView *sp = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
+            UIActivityIndicatorView *sp = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge]; if (CtlLight) sp.color = CTL_INK2;
             sp.center = CGPointMake(252, 70); [sp startAnimating]; [_body addSubview:sp];
             UILabel *h = CtlLabel(CGRectMake(20, 120, 464, 200), @"1.  Sull'altro iPad apri similFranz Monitor.\n\n2.  Tieni i due iPad vicini (stessa stanza).\n\n3.  Il monitor compare qui da solo in pochi secondi.", 17, NO, CTL_INK);
             h.numberOfLines = 0; [_body addSubview:h];
@@ -61,7 +61,7 @@
     } else if (st == CtlStageConnecting) {
         _title.text = [NSString stringWithFormat:@"Collegamento a %@…", _m.monitorName ?: @"monitor"];
         _sub.text = @"Qualche secondo: i due iPad si stanno accordando.";
-        UIActivityIndicatorView *sp = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
+        UIActivityIndicatorView *sp = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge]; if (CtlLight) sp.color = CTL_INK2;
         sp.center = CGPointMake(252, 110); [sp startAnimating]; [_body addSubview:sp];
         CtlButton *c = [CtlButton buttonWithTitle:@"Annulla" style:CtlButtonQuiet color:nil frame:CGRectMake(152, 380, 200, 48) target:nil action:NULL];
         c.accessibilityIdentifier = @"pair.cancel"; c.onTap = ^{ [me->_m forgetMonitor]; };
@@ -77,13 +77,13 @@
         for (NSUInteger i = 0; i < keys.count; i++) {
             NSString *k = keys[i]; BOOL ok = [k isEqualToString:@"OK"];
             CtlButton *b = [CtlButton buttonWithTitle:k style:ok ? CtlButtonFilled : CtlButtonQuiet color:CTL_TINT frame:CGRectMake(x0 + (i % 3) * (kw + 12), 88 + (i / 3) * (kh + 10), kw, kh) target:nil action:NULL];
-            b.titleLabel.font = ok ? [UIFont boldSystemFontOfSize:20] : CtlDigits(28, NO);
+            b.titleLabel.font = ok ? [UIFont boldSystemFontOfSize:CtlFS(20)] : CtlDigits(28, NO);
             b.accessibilityIdentifier = [@"key." stringByAppendingString:ok ? @"ok" : ([k isEqualToString:@"⌫"] ? @"del" : k)];
             b.onTap = ^{ [me key:k]; };
             [_body addSubview:b];
         }
         CtlButton *other = [CtlButton buttonWithTitle:@"Scegli un altro monitor" style:CtlButtonTinted color:CTL_TINT frame:CGRectMake(132, 404, 240, 40) target:nil action:NULL];
-        other.titleLabel.font = [UIFont systemFontOfSize:14]; other.accessibilityIdentifier = @"pair.other"; other.onTap = ^{ [me->_m forgetMonitor]; };
+        other.titleLabel.font = [UIFont systemFontOfSize:CtlFS(14)]; other.accessibilityIdentifier = @"pair.other"; other.onTap = ^{ [me->_m forgetMonitor]; };
         [_body addSubview:other];
         [self renderPin];
     }

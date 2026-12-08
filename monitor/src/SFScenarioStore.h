@@ -1,3 +1,4 @@
+// Portato da GalaxyTabActive2_Monitor/SimilFranz_Monitor_Android/core-engine/src/main/kotlin/it/simulafranz/core/SFScenarioStore.kt (cuore Android) — back-port 04/12/2026
 // similFranz Monitor — scenari a fasi, salvati sul monitor (così web app e app controller vedono gli stessi).
 // Uno scenario = nome + note + elenco ordinato di FASI. Una fase = nome + blocco di parametri del paziente
 // (ritmo, FC, PA, SpO2, FR, EtCO2, temperatura, refill) + tempo di transizione + nota per l'istruttore.
@@ -21,6 +22,10 @@
 - (BOOL)gotoPhase:(NSInteger)phase error:(NSString **)error;
 - (BOOL)next:(NSString **)error;
 - (void)stop;
+// ANDROID (funzioni 21/11): scenario in corso da salvare insieme allo stato (ripartenza dopo una chiusura forzata).
+// Ripristinare NON riapplica la fase (il paziente lo ripristina lo stato): rimette solo id, fase e tempo di fase.
+- (NSDictionary *)exportRun;
+- (BOOL)restoreRun:(NSDictionary *)run error:(NSString **)error;
 // {active, id, name, phase, phases, phase_name, phase_note, phase_time_s, next_name}; senza scenario: {active:false}
 - (NSDictionary *)runInfo;
 

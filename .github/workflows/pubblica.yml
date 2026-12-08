@@ -58,6 +58,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ github.event.release.tag_name }}" */dist/*.deb --clobber
 
+      - name: latest.json (aggiornamento con un clic dagli iPad, menu ☰ › Aggiornamenti)
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTE: ${{ github.event.release.body }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/rel"; cp */dist/*.deb "$RUNNER_TEMP/rel/"
+          printf '%s\n' "$NOTE" > "$RUNNER_TEMP/note.txt"
+          python3 monitor/scripts/scrivi-manifest.py "$RUNNER_TEMP/rel" --repo "${{ github.repository }}" --edition pubblica \
+            --release "${{ steps.v.outputs.versione }}" --note "$RUNNER_TEMP/note.txt"
+          gh release upload "${{ github.event.release.tag_name }}" "$RUNNER_TEMP/rel/latest.json" --clobber
+
       - name: Copia sulle Pages (aggiornamento dalla regia web)
         if: github.event_name == 'release'
         env:

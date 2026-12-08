@@ -14,10 +14,17 @@
 - (BOOL)poweredOff;          // dispositivo spento: niente allarmi, bip o spie
 - (void)setDevicePowered:(BOOL)on;   // allinea il layout allo stato di accensione condiviso (idempotente)
 - (void)runSelfTestWithShot:(void (^)(NSString *name))shot done:(void (^)(NSInteger fails))done;
+@optional
+// ANDROID (menu ☰ 21/11): punto del tasto ☰ del menu dell'istruttore nel layout (coordinate della vista del layout).
+// Lo crea e lo gestisce MonitorViewController (vedi CONTRATTO_UI.md); se il layout non lo dice: 4,4,48,48 compatto.
+- (CGRect)menuButtonFrame;
+- (BOOL)menuButtonCompact;
+// pulsanti per le prove da Mac (selftest/debugTap): chiave -> azione. Facoltativo.
+- (BOOL)debugTap:(NSString *)key;
 @end
 
-// Targhetta "SimulaFranz_Monitor" comune ai layout dei dispositivi: nome in evidenza + versione + "Layout",
-// un tocco apre il menu dei layout (funziona anche a dispositivo spento).
+// Targhetta "SimulaFranz_Monitor" di prima. ANDROID (menu ☰ 21/11): nome, versione e scelta del layout stanno SOLO nel
+// menu ☰ di MonitorViewController: la targhetta resta per compatibilità ma NASCOSTA e senza tocco.
 static inline UIButton *SFLayoutButton(CGRect f, id target, SEL sel) {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
     b.frame = f;
@@ -36,6 +43,7 @@ static inline UIButton *SFLayoutButton(CGRect f, id target, SEL sel) {
     [b setAttributedTitle:t forState:UIControlStateNormal];
     b.accessibilityIdentifier = @"LAYOUT";
     [b addTarget:target action:sel forControlEvents:UIControlEventTouchUpInside];
+    b.hidden = YES; b.userInteractionEnabled = NO;
     return b;
 }
 
@@ -44,3 +52,39 @@ static inline NSInteger SFLayoutIndex(NSString *layout) { return -1; }
 static inline NSString *SFAedScreenText(NSString *layout, NSString *msg) { return msg; }
 static inline NSString *SFAlarmText(NSString *layout, NSString *msg) { return msg; }
 static inline NSString *SFAedVoiceText(NSString *layout, NSString *v) { return v; }
+
+// iPAD (verifica 04/12): tasti con titolo su DUE righe. Con numberOfLines = 2 adjustsFontSizeToFitWidth di iOS 9 non riduce
+// il corpo e una parola più larga del tasto va a capo a metà («Procedur/e», «Avvio/ Stop…»): riduce il corpo finché la riga
+// più lunga entra intera (minimo `minScale` del corpo di partenza) e manda a capo solo fra le parole. Da chiamare dopo aver
+// impostato frame, titolo, font e titleEdgeInsets.
+static inline void SFFitButtonTitle(UIButton *b, CGFloat minScale) {
+    NSString *t = [b titleForState:UIControlStateNormal]; UIFont *f = b.titleLabel.font;
+    if (!t.length || !f) return;
+    // respiro (verifica 05/12, «MANUALE» a filo del tasto): almeno 5 pt di margine interno per lato + 3 pt di gioco
+    UIEdgeInsets in = b.titleEdgeInsets;
+    if (in.left < 5 || in.right < 5) { in.left = MAX(in.left, 5); in.right = MAX(in.right, 5); b.titleEdgeInsets = in; }
+    CGFloat avail = b.bounds.size.width - in.left - in.right - 6, need = 0;
+    for (NSString *ln in [t componentsSeparatedByString:@"\n"]) need = MAX(need, ceil([ln sizeWithAttributes:@{NSFontAttributeName: f}].width));
+    if (need > avail && avail > 0) {
+        CGFloat ps = MAX(f.pointSize * minScale, floor(f.pointSize * avail / need * 2) / 2);
+        b.titleLabel.font = [f fontWithSize:ps];
+    }
+    b.titleLabel.lineBreakMode = NSLineBreakByWordWrapping;
+}
+
+// iPAD (verifica 04/12): esecuzione degli autotest a passi CONCATENATI. Prima ogni passo era messo in coda a un tempo
+// assoluto (somma dei ritardi): sull'A5, quando un passo (foto, analisi del DAE) durava più del previsto, i passi
+// successivi partivano tutti insieme senza fotogrammi in mezzo e controllavano la schermata vecchia (falsi FAIL).
+// Ora il ritardo di ogni passo conta dalla FINE del precedente. steps: @[@(ritardo s), blocco].
+static inline void SFRunStepsChained(NSArray *steps) {
+    __block NSUInteger i = 0;
+    __block dispatch_block_t go = nil;
+    go = [^{
+        if (i >= steps.count) { go = nil; return; }
+        NSArray *sp = steps[i++]; dispatch_block_t b = sp[1];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)([sp[0] doubleValue] * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            b(); dispatch_block_t g = go; if (g) dispatch_async(dispatch_get_main_queue(), g);
+        });
+    } copy];
+    go();
+}

@@ -55,6 +55,10 @@
 	<true/>
 	<key>MinimumOSVersion</key>
 	<string>9.0</string>
+	<key>NSCameraUsageDescription</key>
+	<string>La fotocamera frontale serve solo alla Sala in diretta per l'istruttore: niente viene registrato.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Il microfono serve solo all'audio della Sala in diretta per l'istruttore: niente viene registrato.</string>
 	<key>UIDeviceFamily</key>
 	<array>
 		<integer>2</integer>

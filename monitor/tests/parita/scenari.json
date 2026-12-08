@@ -1,0 +1,3142 @@
+[
+{
+"name": "set_sinus_sinus_tachycardia",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "sinus_tachycardia"
+}
+}
+]
+},
+{
+"name": "tr_sinus_sinus_tachycardia",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 0,
+"rhythm": "sinus_tachycardia",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "set_sinus_sinus_bradycardia",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "sinus_bradycardia"
+}
+}
+]
+},
+{
+"name": "tr_sinus_sinus_bradycardia",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 0,
+"rhythm": "sinus_bradycardia",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "set_sinus_afib",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "afib"
+}
+}
+]
+},
+{
+"name": "tr_sinus_afib",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 0,
+"rhythm": "afib",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "set_sinus_vt_pulse",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "vt_pulse"
+}
+}
+]
+},
+{
+"name": "tr_sinus_vt_pulse",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 0,
+"rhythm": "vt_pulse",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "set_sinus_vt",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "vt"
+}
+}
+]
+},
+{
+"name": "tr_sinus_vt",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 0,
+"rhythm": "vt",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "set_sinus_vf",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "vf"
+}
+}
+]
+},
+{
+"name": "tr_sinus_vf",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 0,
+"rhythm": "vf",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "set_sinus_asystole",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "asystole"
+}
+}
+]
+},
+{
+"name": "tr_sinus_asystole",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 0,
+"rhythm": "asystole",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "set_sinus_pea",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "pea"
+}
+}
+]
+},
+{
+"name": "tr_sinus_pea",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 0,
+"rhythm": "pea",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "tr_sinus_vf_dur10",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 10,
+"rhythm": "vf",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "tr_sinus_tachy_dur10",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {
+"heart_rate_bpm": 130
+},
+"duration_s": 10,
+"rhythm": "sinus_tachycardia",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "imm_sinus_vf",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "vf",
+"onset": "immediate"
+}
+}
+]
+},
+{
+"name": "trimm_sinus_vf",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 0,
+"rhythm": "vf",
+"onset": "immediate"
+}
+}
+}
+]
+},
+{
+"name": "set_vf_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vf",
+"onset": "immediate"
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "sinus"
+}
+}
+]
+},
+{
+"name": "tr_vf_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vf",
+"onset": "immediate"
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 0,
+"rhythm": "sinus",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "set_vt_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vt",
+"onset": "immediate"
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "sinus"
+}
+}
+]
+},
+{
+"name": "tr_vt_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vt",
+"onset": "immediate"
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 0,
+"rhythm": "sinus",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "set_asystole_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "asystole",
+"onset": "immediate"
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "sinus"
+}
+}
+]
+},
+{
+"name": "tr_asystole_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "asystole",
+"onset": "immediate"
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 0,
+"rhythm": "sinus",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "set_pea_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "pea",
+"onset": "immediate"
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "sinus"
+}
+}
+]
+},
+{
+"name": "tr_pea_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "pea",
+"onset": "immediate"
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 0,
+"rhythm": "sinus",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "set_afib_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "afib",
+"onset": "immediate"
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "sinus"
+}
+}
+]
+},
+{
+"name": "tr_afib_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "afib",
+"onset": "immediate"
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 0,
+"rhythm": "sinus",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "set_vt_pulse_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vt_pulse",
+"onset": "immediate"
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "sinus"
+}
+}
+]
+},
+{
+"name": "tr_vt_pulse_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vt_pulse",
+"onset": "immediate"
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "transition",
+"value": {
+"params": {},
+"duration_s": 0,
+"rhythm": "sinus",
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "set_vf_asystole",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vf",
+"onset": "immediate"
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "asystole"
+}
+}
+]
+},
+{
+"name": "set_vt_vf",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vt",
+"onset": "immediate"
+}
+],
+"cmds": [
+{
+"at": 5,
+"cmd": {
+"command": "set_rhythm",
+"value": "vf"
+}
+}
+]
+},
+{
+"name": "outcome_vf_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vf",
+"onset": "immediate"
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "pads",
+"connected": true
+}
+},
+{
+"command": "defib_mode",
+"value": "manual"
+},
+{
+"command": "set_defib_config",
+"value": {
+"outcome_mode": "instructor"
+}
+}
+],
+"cmds": [
+{
+"at": 3,
+"cmd": {
+"command": "defib_charge"
+}
+},
+{
+"at": 9,
+"cmd": {
+"command": "defib_shock"
+}
+},
+{
+"at": 12,
+"cmd": {
+"command": "defib_outcome",
+"value": "sinus",
+"shock": 1
+}
+}
+]
+},
+{
+"name": "outcome_vf_sinus_tachycardia",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vf",
+"onset": "immediate"
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "pads",
+"connected": true
+}
+},
+{
+"command": "defib_mode",
+"value": "manual"
+},
+{
+"command": "set_defib_config",
+"value": {
+"outcome_mode": "instructor"
+}
+}
+],
+"cmds": [
+{
+"at": 3,
+"cmd": {
+"command": "defib_charge"
+}
+},
+{
+"at": 9,
+"cmd": {
+"command": "defib_shock"
+}
+},
+{
+"at": 12,
+"cmd": {
+"command": "defib_outcome",
+"value": "sinus_tachycardia",
+"shock": 1
+}
+}
+]
+},
+{
+"name": "outcome_vf_asystole",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vf",
+"onset": "immediate"
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "pads",
+"connected": true
+}
+},
+{
+"command": "defib_mode",
+"value": "manual"
+},
+{
+"command": "set_defib_config",
+"value": {
+"outcome_mode": "instructor"
+}
+}
+],
+"cmds": [
+{
+"at": 3,
+"cmd": {
+"command": "defib_charge"
+}
+},
+{
+"at": 9,
+"cmd": {
+"command": "defib_shock"
+}
+},
+{
+"at": 12,
+"cmd": {
+"command": "defib_outcome",
+"value": "asystole",
+"shock": 1
+}
+}
+]
+},
+{
+"name": "outcome_vf_pea",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vf",
+"onset": "immediate"
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "pads",
+"connected": true
+}
+},
+{
+"command": "defib_mode",
+"value": "manual"
+},
+{
+"command": "set_defib_config",
+"value": {
+"outcome_mode": "instructor"
+}
+}
+],
+"cmds": [
+{
+"at": 3,
+"cmd": {
+"command": "defib_charge"
+}
+},
+{
+"at": 9,
+"cmd": {
+"command": "defib_shock"
+}
+},
+{
+"at": 12,
+"cmd": {
+"command": "defib_outcome",
+"value": "pea",
+"shock": 1
+}
+}
+]
+},
+{
+"name": "outcome_vt_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vt",
+"onset": "immediate"
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "pads",
+"connected": true
+}
+},
+{
+"command": "defib_mode",
+"value": "manual"
+},
+{
+"command": "set_defib_config",
+"value": {
+"outcome_mode": "instructor"
+}
+}
+],
+"cmds": [
+{
+"at": 3,
+"cmd": {
+"command": "defib_charge"
+}
+},
+{
+"at": 9,
+"cmd": {
+"command": "defib_shock"
+}
+},
+{
+"at": 12,
+"cmd": {
+"command": "defib_outcome",
+"value": "sinus",
+"shock": 1
+}
+}
+]
+},
+{
+"name": "cv_vt_pulse_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vt_pulse",
+"onset": "immediate"
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "pads",
+"connected": true
+}
+},
+{
+"command": "defib_mode",
+"value": "manual"
+},
+{
+"command": "set_defib_config",
+"value": {
+"outcome_mode": "instructor"
+}
+},
+{
+"command": "defib_energy",
+"value": 100
+},
+{
+"command": "defib_sync",
+"value": true
+}
+],
+"cmds": [
+{
+"at": 3,
+"cmd": {
+"command": "defib_charge"
+}
+},
+{
+"at": 9,
+"cmd": {
+"command": "defib_shock"
+}
+},
+{
+"at": 9,
+"rwave": 0.2
+},
+{
+"at": 12,
+"cmd": {
+"command": "defib_outcome",
+"value": "sinus",
+"shock": 1
+}
+}
+]
+},
+{
+"name": "cv_afib_sinus",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "afib",
+"onset": "immediate"
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "pads",
+"connected": true
+}
+},
+{
+"command": "defib_mode",
+"value": "manual"
+},
+{
+"command": "set_defib_config",
+"value": {
+"outcome_mode": "instructor"
+}
+},
+{
+"command": "defib_energy",
+"value": 100
+},
+{
+"command": "defib_sync",
+"value": true
+}
+],
+"cmds": [
+{
+"at": 3,
+"cmd": {
+"command": "defib_charge"
+}
+},
+{
+"at": 9,
+"cmd": {
+"command": "defib_shock"
+}
+},
+{
+"at": 9,
+"rwave": 0.2
+},
+{
+"at": 12,
+"cmd": {
+"command": "defib_outcome",
+"value": "sinus",
+"shock": 1
+}
+}
+]
+},
+{
+"name": "auto_vf_convert",
+"duration": 45,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vf",
+"onset": "immediate"
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "pads",
+"connected": true
+}
+},
+{
+"command": "defib_mode",
+"value": "manual"
+},
+{
+"command": "set_defib_config",
+"value": {
+"outcome_mode": "auto",
+"shocks_to_convert": 1,
+"min_energy_j": 0
+}
+}
+],
+"cmds": [
+{
+"at": 3,
+"cmd": {
+"command": "defib_charge"
+}
+},
+{
+"at": 9,
+"cmd": {
+"command": "defib_shock"
+}
+}
+]
+},
+{
+"name": "pausa_set_sinus_vf",
+"duration": 50,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 1,
+"cmd": {
+"command": "set_simulation_running",
+"value": false
+}
+},
+{
+"at": 9,
+"cmd": {
+"command": "set_simulation_running",
+"value": true
+}
+},
+{
+"at": 12,
+"cmd": {
+"command": "set_rhythm",
+"value": "vf"
+}
+}
+]
+},
+{
+"name": "pausa_set_sinus_afib",
+"duration": 50,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 1,
+"cmd": {
+"command": "set_simulation_running",
+"value": false
+}
+},
+{
+"at": 9,
+"cmd": {
+"command": "set_simulation_running",
+"value": true
+}
+},
+{
+"at": 12,
+"cmd": {
+"command": "set_rhythm",
+"value": "afib"
+}
+}
+]
+},
+{
+"name": "pausa_set_vf_sinus",
+"duration": 50,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_rhythm",
+"value": "vf",
+"onset": "immediate"
+}
+],
+"cmds": [
+{
+"at": 1,
+"cmd": {
+"command": "set_simulation_running",
+"value": false
+}
+},
+{
+"at": 9,
+"cmd": {
+"command": "set_simulation_running",
+"value": true
+}
+},
+{
+"at": 12,
+"cmd": {
+"command": "set_rhythm",
+"value": "sinus"
+}
+}
+]
+},
+{
+"name": "pausa_tr_sinus_tachy",
+"duration": 50,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 1,
+"cmd": {
+"command": "set_simulation_running",
+"value": false
+}
+},
+{
+"at": 9,
+"cmd": {
+"command": "set_simulation_running",
+"value": true
+}
+},
+{
+"at": 12,
+"cmd": {
+"command": "transition",
+"value": {
+"rhythm": "sinus_tachycardia",
+"duration_s": 20,
+"onset": "auto"
+}
+}
+}
+]
+},
+{
+"name": "pausa_durante_vf",
+"duration": 40,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 3,
+"cmd": {
+"command": "set_rhythm",
+"value": "asystole"
+}
+},
+{
+"at": 6,
+"cmd": {
+"command": "set_simulation_running",
+"value": false
+}
+},
+{
+"at": 12,
+"cmd": {
+"command": "set_simulation_running",
+"value": true
+}
+}
+]
+},
+{
+"name": "avvio_sinus_vf",
+"duration": 40,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+}
+],
+"cmds": [
+{
+"at": 1,
+"cmd": {
+"command": "start_scenario"
+}
+},
+{
+"at": 6,
+"cmd": {
+"command": "set_rhythm",
+"value": "vf"
+}
+}
+]
+},
+{
+"name": "sessione_lunga",
+"duration": 175,
+"pre": [
+{
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "nibp",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "etco2",
+"connected": true
+}
+},
+{
+"command": "set_sensor",
+"value": {
+"sensor": "art",
+"connected": true
+}
+},
+{
+"command": "set_defib_config",
+"value": {
+"outcome_mode": "instructor"
+}
+}
+],
+"cmds": [
+{
+"at": 3,
+"cmd": {
+"command": "set_rhythm",
+"value": "afib",
+"onset": "auto"
+}
+},
+{
+"at": 15,
+"cmd": {
+"command": "transition",
+"value": {
+"rhythm": "sinus",
+"duration_s": 20,
+"onset": "auto"
+}
+}
+},
+{
+"at": 30,
+"cmd": {
+"command": "set_rhythm",
+"value": "vf",
+"onset": "auto"
+}
+},
+{
+"at": 32,
+"cmd": {
+"command": "set_sensor",
+"value": {
+"sensor": "pads",
+"connected": true
+}
+}
+},
+{
+"at": 33,
+"cmd": {
+"command": "defib_mode",
+"value": "manual"
+}
+},
+{
+"at": 40,
+"cmd": {
+"command": "defib_charge"
+}
+},
+{
+"at": 46,
+"cmd": {
+"command": "defib_shock"
+}
+},
+{
+"at": 49,
+"cmd": {
+"command": "defib_outcome",
+"value": "sinus",
+"shock": 1
+}
+},
+{
+"at": 75,
+"cmd": {
+"command": "set_rhythm",
+"value": "vt",
+"onset": "auto"
+}
+},
+{
+"at": 85,
+"cmd": {
+"command": "defib_charge"
+}
+},
+{
+"at": 91,
+"cmd": {
+"command": "defib_shock"
+}
+},
+{
+"at": 94,
+"cmd": {
+"command": "defib_outcome",
+"value": "asystole",
+"shock": 2
+}
+},
+{
+"at": 105,
+"cmd": {
+"command": "set_rhythm",
+"value": "sinus",
+"onset": "auto"
+}
+},
+{
+"at": 125,
+"cmd": {
+"command": "reset_scenario"
+}
+},
+{
+"at": 126,
+"cmd": {
+"command": "set_sensor",
+"value": {
+"sensor": "ecg",
+"connected": true
+}
+}
+},
+{
+"at": 126,
+"cmd": {
+"command": "set_sensor",
+"value": {
+"sensor": "spo2",
+"connected": true
+}
+}
+},
+{
+"at": 128,
+"cmd": {
+"command": "set_rhythm",
+"value": "vf",
+"onset": "auto"
+}
+},
+{
+"at": 140,
+"cmd": {
+"command": "set_rhythm",
+"value": "pea",
+"onset": "auto"
+}
+},
+{
+"at": 150,
+"cmd": {
+"command": "set_rhythm",
+"value": "sinus",
+"onset": "auto"
+}
+}
+]
+}
+]

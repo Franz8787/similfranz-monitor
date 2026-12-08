@@ -1,4 +1,6 @@
+// Allineato a core-api/src/main/kotlin/it/simulafranz/core/LocalHTTPServer.kt (cuore Android) — back-port 04/12/2026
 #import "LocalHTTPServer.h"
+#import "SFLog.h"
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -9,18 +11,23 @@
 
 static const NSUInteger kMaxHeaderBytes = 8 * 1024;
 static const NSUInteger kMaxBodyBytes   = 64 * 1024;   // come il collegamento diretto: uno scenario lungo ci sta
-static const NSUInteger kMaxUploadBytes = 8 * 1024 * 1024;       // solo POST /api/v1/update (pacchetti delle app)
+// ANDROID (storia sim 22/11): POST /api/v1/archive porta una simulazione salvata (con il registro): fino a 2 MB, 30 s
+static const NSUInteger kMaxArchiveBytes = 2 * 1024 * 1024;
+static const int64_t    kArchiveTimeoutNs = 30 * NSEC_PER_SEC;
+static const NSUInteger kMaxUploadBytes = 8 * 1024 * 1024;       // solo iPad: POST /api/v1/update (pacchetti delle app)
 static const int64_t    kUploadTimeoutNs = 90 * NSEC_PER_SEC;
 static const int64_t    kTimeoutNs      = 5 * NSEC_PER_SEC;
-static const NSUInteger kMaxConnections = 8;
+static const NSUInteger kMaxConnections = 12;    // ANDROID (sala 22/11): 8 + 4 per i flussi in diretta della «Sala» (video e audio)
 
 @implementation SLHTTPRequest
 @end
 
 @implementation SLHTTPResponse
 + (instancetype)status:(NSInteger)status json:(id)object {
-    NSData *d = [NSJSONSerialization dataWithJSONObject:object options:0 error:NULL] ?: [NSData data];
-    return [self status:status type:@"application/json; charset=utf-8" data:d];
+    NSData *d = nil;
+    @try { d = [NSJSONSerialization isValidJSONObject:object] ? [NSJSONSerialization dataWithJSONObject:object options:0 error:NULL] : nil; }
+    @catch (NSException *e) { d = nil; }
+    return [self status:status type:@"application/json; charset=utf-8" data:d ?: [NSData data]];
 }
 + (instancetype)status:(NSInteger)status type:(NSString *)type data:(NSData *)data {
     SLHTTPResponse *r = [SLHTTPResponse new];
@@ -40,6 +47,36 @@ static NSString *SLReason(NSInteger s) {
         case 503: return @"Service Unavailable";
         default:  return s < 400 ? @"OK" : @"Error";
     }
+}
+
+static SLHTTPResponse *SLErrorBody(NSInteger status, NSString *msg) {
+    return [SLHTTPResponse status:status json:@{@"ok": @NO, @"error": msg}];
+}
+
+// ANDROID (audit 26/11, RETE-R05): le richieste che leggono o scrivono file grossi (archivio Storia Sim, registro, trend)
+// hanno una coda loro: un archivio da 1–2 MB che si salva non ferma più comandi e letture dello stato. Archivio, registro
+// e stato sono già protetti ognuno dal proprio @synchronized; fra due richieste «pesanti» resta l'ordine di arrivo.
+BOOL SLUsesDiskLock(NSString *path) {
+    return [path isEqualToString:@"/api/v1/archive"] || [path isEqualToString:@"/api/v1/log"] || [path isEqualToString:@"/api/v1/trend"];
+}
+static dispatch_queue_t SLDiskQueue(void) {
+    static dispatch_queue_t q; static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("it.simulafranz.monitor.http.disk", DISPATCH_QUEUE_SERIAL); });
+    return q;
+}
+
+// ANDROID (fix analisi 22/11, F3): un'eccezione nell'handler diventava un 500 senza nessuna traccia nel log
+static SLHTTPResponse *SLCallHandler(SLHTTPHandler handler, SLHTTPRequest *rq) {
+    @try { return handler(rq); }
+    @catch (NSException *e) {
+        @try {
+            NSArray *st = e.callStackSymbols;
+            NSArray *top = st.count > 4 ? [st subarrayWithRange:NSMakeRange(0, 4)] : st;
+            SFLog(@"http: errore interno su %@ %@: %@: %@ @ %@", rq.method, rq.path, e.name, e.reason,
+                  [top componentsJoinedByString:@" < "]);
+        } @catch (NSException *x) {}
+    }
+    return nil;
 }
 
 #pragma mark - Connessione
@@ -63,6 +100,10 @@ static NSString *SLReason(NSInteger s) {
     NSInteger _headerEnd;       // indice fine header (dopo \r\n\r\n), -1 se non ancora
     NSUInteger _contentLength;
     BOOL _closed, _responded, _upload;
+    BOOL _archive;              // ANDROID (storia sim 22/11): POST /api/v1/archive
+    BOOL _handling;             // richiesta «pesante» in corso sulla coda del disco
+    BOOL _streaming;            // ANDROID (sala 22/11): flusso in diretta in corso (il socket lo libera chi scrive)
+    BOOL _suspended, _fdReleased;
 }
 
 - (instancetype)initWithFD:(int)fd remote:(NSString *)remote queue:(dispatch_queue_t)q
@@ -85,12 +126,15 @@ static NSString *SLReason(NSInteger s) {
     // timeout complessivo della richiesta (protezione da client lenti)
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kTimeoutNs), _queue, ^{
         SLHTTPConnection *s = weakSelf;
-        if (s && !s->_closed && !s->_responded && !s->_upload) [s respond:[SLHTTPResponse status:408 json:@{@"ok": @NO, @"error": @"request timeout"}]];
+        if (s && !s->_closed && !s->_responded && !s->_handling && !s->_upload && !s->_archive) [s respond:SLErrorBody(408, @"request timeout")];
     });
 }
 
+// lettura ferma mentre l'handler lavora altrove o mentre il flusso in diretta scrive (la sorgente non deve girare a vuoto)
+- (void)suspendReading { if (_readSource && !_suspended) { dispatch_suspend(_readSource); _suspended = YES; } }
+
 - (void)readAvailable {
-    if (_closed || _responded) return;
+    if (_closed || _responded || _handling) return;
     uint8_t buf[4096];
     ssize_t n = read(_fd, buf, sizeof buf);
     if (n == 0) { [self close]; return; }
@@ -101,32 +145,37 @@ static NSString *SLReason(NSInteger s) {
         NSData *sep = [@"\r\n\r\n" dataUsingEncoding:NSASCIIStringEncoding];
         NSRange r = [_buffer rangeOfData:sep options:0 range:NSMakeRange(0, _buffer.length)];
         if (r.location == NSNotFound) {
-            if (_buffer.length > kMaxHeaderBytes)
-                [self respond:[SLHTTPResponse status:431 json:@{@"ok": @NO, @"error": @"headers too large"}]];
+            if (_buffer.length > kMaxHeaderBytes) [self respond:SLErrorBody(431, @"headers too large")];
             return;
         }
         _headerEnd = (NSInteger)(r.location + r.length);
-        if ((NSUInteger)_headerEnd > kMaxHeaderBytes) {
-            [self respond:[SLHTTPResponse status:431 json:@{@"ok": @NO, @"error": @"headers too large"}]];
-            return;
-        }
+        if ((NSUInteger)_headerEnd > kMaxHeaderBytes) { [self respond:SLErrorBody(431, @"headers too large")]; return; }
     }
     SLHTTPRequest *req = [self parseHeaders];
-    if (!req) { [self respond:[SLHTTPResponse status:400 json:@{@"ok": @NO, @"error": @"malformed request"}]]; return; }
-    if (_contentLength > (_upload ? kMaxUploadBytes : kMaxBodyBytes)) {
-        [self respond:[SLHTTPResponse status:413 json:@{@"ok": @NO, @"error": @"payload too large"}]];
-        return;
-    }
+    if (!req) { [self respond:SLErrorBody(400, @"malformed request")]; return; }
+    if (_contentLength > [self maxBody]) { [self respond:SLErrorBody(413, @"payload too large")]; return; }
     NSUInteger have = _buffer.length - (NSUInteger)_headerEnd;
     if (have < _contentLength) return;   // attendo il resto del body
     req.body = [_buffer subdataWithRange:NSMakeRange((NSUInteger)_headerEnd, _contentLength)];
 
-    SLHTTPResponse *resp = nil;
-    @try { resp = _handler(req); }
-    @catch (NSException *e) { resp = nil; }
-    if (!resp) resp = [SLHTTPResponse status:500 json:@{@"ok": @NO, @"error": @"internal error"}];
-    [self respond:resp];
+    if (SLUsesDiskLock(req.path)) {      // ANDROID (audit 26/11, RETE-R05): coda del disco
+        _handling = YES;
+        [self suspendReading];
+        SLHTTPHandler h = _handler; dispatch_queue_t q = _queue;
+        dispatch_async(SLDiskQueue(), ^{
+            SLHTTPResponse *resp = SLCallHandler(h, req);
+            dispatch_async(q, ^{
+                self->_handling = NO;
+                [self respond:resp ?: SLErrorBody(500, @"internal error")];
+            });
+        });
+        return;
+    }
+    SLHTTPResponse *resp = SLCallHandler(_handler, req);
+    [self respond:resp ?: SLErrorBody(500, @"internal error")];
 }
+
+- (NSUInteger)maxBody { return _upload ? kMaxUploadBytes : _archive ? kMaxArchiveBytes : kMaxBodyBytes; }
 
 - (SLHTTPRequest *)parseHeaders {
     NSString *head = [[NSString alloc] initWithData:[_buffer subdataWithRange:NSMakeRange(0, (NSUInteger)_headerEnd)]
@@ -162,21 +211,34 @@ static NSString *SLReason(NSInteger s) {
         NSScanner *sc = [NSScanner scannerWithString:cl];
         long long len = -1;
         if (![sc scanLongLong:&len] || !sc.isAtEnd || len < 0) return nil;
-        BOOL upload = [req.method isEqualToString:@"POST"] && [req.path isEqualToString:@"/api/v1/update"];
-        if (upload && !_upload) {          // un pacchetto è più grande e più lento: limite e tempo dedicati
-            _upload = YES;
+        BOOL post = [req.method isEqualToString:@"POST"];
+        BOOL upload = post && [req.path isEqualToString:@"/api/v1/update"];
+        BOOL ar = post && [req.path isEqualToString:@"/api/v1/archive"];      // ANDROID (storia sim 22/11)
+        if ((upload && !_upload) || (ar && !_archive)) {   // un pacchetto/un archivio è più grande e più lento: limite e tempo dedicati
+            if (upload) _upload = YES; else _archive = YES;
             __weak SLHTTPConnection *weakSelf = self;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kUploadTimeoutNs), _queue, ^{
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, upload ? kUploadTimeoutNs : kArchiveTimeoutNs), _queue, ^{
                 SLHTTPConnection *c = weakSelf;
-                if (c && !c->_closed && !c->_responded) [c respond:[SLHTTPResponse status:408 json:@{@"ok": @NO, @"error": @"request timeout"}]];
+                if (c && !c->_closed && !c->_responded && !c->_handling) [c respond:SLErrorBody(408, @"request timeout")];
             });
         }
-        _contentLength = (NSUInteger)MIN(len, (long long)(upload ? kMaxUploadBytes : kMaxBodyBytes) + 1);
+        _contentLength = (NSUInteger)MIN(len, (long long)[self maxBody] + 1);
     } else {
         _contentLength = 0;
     }
     if (h[@"transfer-encoding"]) return nil;   // chunked non supportato
     return req;
+}
+
+// scrittura bloccante con timeout di invio di 5 s (su code di rete, mai sul main thread). NO = client andato.
+static BOOL SLWriteAll(int fd, const uint8_t *p, size_t left) {
+    while (left > 0) {
+        ssize_t w = write(fd, p, left);
+        if (w < 0) { if (errno == EINTR) continue; return NO; }
+        if (w == 0) return NO;
+        p += w; left -= (size_t)w;
+    }
+    return YES;
 }
 
 - (void)respond:(SLHTTPResponse *)resp {
@@ -185,35 +247,80 @@ static NSString *SLReason(NSInteger s) {
 
     NSMutableString *head = [NSMutableString stringWithFormat:@"HTTP/1.1 %ld %@\r\n", (long)resp.status, SLReason(resp.status)];
     [head appendFormat:@"Content-Type: %@\r\n", resp.contentType ?: @"text/plain"];
-    [head appendFormat:@"Content-Length: %lu\r\n", (unsigned long)resp.body.length];
+    SLHTTPStreamBody live = resp.stream;
+    if (!live) [head appendFormat:@"Content-Length: %lu\r\n", (unsigned long)resp.body.length];
     [head appendString:@"Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"];
     [resp.extraHeaders enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSString *v, BOOL *stop) {
         [head appendFormat:@"%@: %@\r\n", k, v];
     }];
     [head appendString:@"\r\n"];
-    NSMutableData *out = [[head dataUsingEncoding:NSASCIIStringEncoding] mutableCopy];
-    [out appendData:resp.body];
+    NSData *headData = [head dataUsingEncoding:NSASCIIStringEncoding allowLossyConversion:YES];
 
-    // scrittura bloccante con timeout di invio (su coda di rete, mai sul main thread)
     int flags = fcntl(_fd, F_GETFL, 0);
     fcntl(_fd, F_SETFL, flags & ~O_NONBLOCK);
     struct timeval tv = { 5, 0 };
     setsockopt(_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-    const uint8_t *p = out.bytes; size_t left = out.length;
-    while (left > 0) {
-        ssize_t w = write(_fd, p, left);
-        if (w < 0) { if (errno == EINTR) continue; break; }
-        p += w; left -= (size_t)w;
-    }
+    if (live) { [self streamLive:headData body:live]; return; }     // ANDROID (sala 22/11)
+
+    NSMutableData *out = [headData mutableCopy];
+    [out appendData:resp.body];
+    SLWriteAll(_fd, out.bytes, out.length);
     [self close];
 }
 
+// ANDROID (sala 22/11): flusso in diretta. Ogni scrittura ha 5 s (SO_SNDTIMEO): client che non legge più o rete caduta =
+// errore di scrittura e il flusso finisce. Il socket resta aperto finché il corpo non ritorna (lo chiude finishStream).
+- (void)streamLive:(NSData *)head body:(SLHTTPStreamBody)body {
+    _streaming = YES;
+    [self suspendReading];
+    int fd = _fd;
+    int sndbuf = 64 * 1024;
+    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof sndbuf);
+    __weak SLHTTPConnection *weakSelf = self;
+    __block BOOL dead = NO;
+    SLHTTPStreamWrite write = ^BOOL(NSData *chunk) {
+        if (dead) return NO;
+        SLHTTPConnection *s = weakSelf;
+        if (!s || [s isGone]) { dead = YES; return NO; }
+        if (chunk.length && !SLWriteAll(fd, chunk.bytes, chunk.length)) { dead = YES; return NO; }
+        return YES;
+    };
+    dispatch_queue_t lq = dispatch_queue_create("it.simulafranz.monitor.http.live", DISPATCH_QUEUE_SERIAL);
+    dispatch_set_target_queue(lq, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0));
+    dispatch_queue_t q = _queue;
+    dispatch_async(lq, ^{
+        @try { if (write(head)) body(write); }
+        @catch (NSException *e) { SFLog(@"http: errore nel flusso in diretta: %@: %@", e.name, e.reason); }
+        dispatch_async(q, ^{ [self finishStream]; });
+    });
+}
+
+- (BOOL)isGone { @synchronized (self) { return _closed; } }
+
+- (void)finishStream {
+    _streaming = NO;
+    if (!_closed) [self close];
+    else [self releaseFD];
+}
+
+// libera il socket una volta sola (la sorgente di lettura lo chiude nel suo cancel handler)
+- (void)releaseFD {
+    if (_fdReleased) return;
+    _fdReleased = YES;
+    if (_readSource) {
+        dispatch_source_cancel(_readSource);
+        if (_suspended) { dispatch_resume(_readSource); _suspended = NO; }
+        _readSource = nil;
+    } else close(_fd);
+}
+
 - (void)close {
-    if (_closed) return;
-    _closed = YES;
+    @synchronized (self) {
+        if (_closed) return;
+        _closed = YES;
+    }
     shutdown(_fd, SHUT_RDWR);
-    if (_readSource) { dispatch_source_cancel(_readSource); _readSource = nil; }  // chiude il fd
-    else close(_fd);
+    if (!_streaming) [self releaseFD];          // con un flusso aperto il socket lo libera finishStream
     if (_onClose) _onClose(self);
     _onClose = nil;
 }
@@ -287,9 +394,16 @@ static NSString *SLReason(NSInteger s) {
         inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof ip);
 
         if (_connections.count >= kMaxConnections) {
-            static const char busy[] = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            // ANDROID (fix analisi 22/11, BUG-11): 503 con corpo JSON e Retry-After: la richiesta NON è stata letta né
+            // eseguita, i client (controller, web regia) la ritentano da soli invece di buttarla come un rifiuto
+            static const char bb[] = "{\"ok\":false,\"error\":\"busy\",\"message\":\"monitor occupato (troppe connessioni): riprova\"}";
+            NSString *busy = [NSString stringWithFormat:@"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json; charset=utf-8\r\n"
+                              "Retry-After: 1\r\nContent-Length: %lu\r\nConnection: close\r\n\r\n%s", (unsigned long)(sizeof bb - 1), bb];
+            NSData *d = [busy dataUsingEncoding:NSUTF8StringEncoding];
             fcntl(c, F_SETFL, fcntl(c, F_GETFL, 0) & ~O_NONBLOCK);
-            write(c, busy, sizeof busy - 1);
+            struct timeval tv = { 1, 0 };
+            setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+            SLWriteAll(c, d.bytes, d.length);
             close(c);
             continue;
         }

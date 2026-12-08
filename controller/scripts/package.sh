@@ -4,7 +4,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; APP="$ROOT/build/SimilFranz_Controller.app"
 [ -x "$APP/SimilFranz_Controller" ] || { echo "ERRORE: eseguire prima scripts/build.sh" >&2; exit 1; }
 mkdir -p "$ROOT/dist"
-python3 - "$ROOT" <<'PY'
+# python3 di sistema (firmato Apple): quello di Homebrew a volte resta bloccato al lancio dal controllo di sicurezza del Mac
+PY3=/usr/bin/python3; [ -x "$PY3" ] || PY3=python3
+"$PY3" - "$ROOT" <<'PY'
 import io, os, sys, tarfile, time, gzip
 root = sys.argv[1]; app = os.path.join(root, "build", "SimilFranz_Controller.app")
 control = open(os.path.join(root, "control")).read().strip() + "\n"

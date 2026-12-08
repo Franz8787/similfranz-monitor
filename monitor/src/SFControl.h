@@ -1,3 +1,4 @@
+// Portato da GalaxyTabActive2_Monitor/SimilFranz_Monitor_Android/core-engine/src/main/kotlin/it/simulafranz/core/SFControl.kt (cuore Android) — back-port 04/12/2026
 // similFranz Monitor — un solo controller alla volta, con regole chiare e visibili a tutti.
 // Controller = web app, app per iPad (Wi-Fi o diretto), app per iPod (diretto). I "seguaci" (saturimetro) non passano di qui.
 //  1. LEGGERE non prende il comando: chi apre l'app osserva e basta.

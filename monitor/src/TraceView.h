@@ -16,7 +16,9 @@
 @property (nonatomic) BOOL edgeArtifacts;
 @property (nonatomic) double baselineValue;           // valore della linea di base (default 0)
 // Scala automatica: 0 = fissa, 1 = continua (pleth), 2 = scale standard da 0,
-// 3 = "ottimale" per pressioni (attorno a sist/diast, arrotondata a 10 mmHg, come i monitor di TI)
+// 3 = "ottimale" per pressioni (attorno a sist/diast, arrotondata a 10 mmHg, come i monitor di TI),
+// 4 = capnogramma (scala impostata, poi 75/100/150 mmHg se il picco la supera: mai una curva tagliata)
+// Orologio assoluto (SFSweep): stessa colonna per lo stesso istante in tutte le tracce; [SFSweep setEpoch:] le fa ripartire insieme.
 @property (nonatomic) BOOL showScaleLabels;
 @property (nonatomic) CGFloat markerYOffset;          // sposta in basso i triangoli SYNC (se sopra c'è l'etichetta della derivazione)
 @property (nonatomic) BOOL filled;                    // area sotto la curva colorata (es. capnogramma)           // scrive i valori di inizio/fine scala sul tracciato

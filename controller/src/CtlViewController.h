@@ -9,6 +9,10 @@
 
 @interface CtlViewController : UIViewController
 - (instancetype)initWithModel:(CtlModel *)model;
+// cambio di tema: nuova regia con lo stato dell'interfaccia di quella vecchia (pannello aperto, modifiche in attesa, Prepara…),
+// niente splash; la vecchia si ferma (timer, metronomo) con retire
+- (instancetype)initWithModel:(CtlModel *)model from:(CtlViewController *)old;
+- (void)retire;
 // verifica da Mac (URL simulafranz-controller://...): shot?name=, tap?id=, seg?id=&i=, val?id=&v=, sw?id=&on=, pin?v=, list
 - (void)debug:(NSString *)host query:(NSDictionary<NSString *, NSString *> *)q;
 @end

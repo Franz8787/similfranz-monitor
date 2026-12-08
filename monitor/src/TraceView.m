@@ -1,7 +1,10 @@
 #import "TraceView.h"
+#import "SFSweep.h"
+#import "SFPerfProbe.h"
 
 static const int kSubsamples = 3;     // sottocampioni per pixel (non perdere i picchi QRS)
 static const int kEraseGap   = 14;    // pixel cancellati davanti al cursore
+int gSFTraceViewsAlive;               // AUDIT (05/12): tracce vive (sonda PERF: le viste dei layout chiusi devono sparire)
 
 @implementation TraceView {
     float *_values;          // un valore per colonna (NAN = vuoto)
@@ -14,8 +17,12 @@ static const int kEraseGap   = 14;    // pixel cancellati davanti al cursore
     int _cursor;
     NSTimeInterval _lastT;
     NSTimeInterval _lastScaleCheck;
-    double _fraction;
     BOOL _hasTime;
+    // ANDROID (sincronia polso 22/11): orologio ASSOLUTO del tracciato (SFSweep): colonna = istante, uguale per tutte le
+    // tracce con la stessa velocità e larghezza; epoch = origine comune (accensione, cambio di layout, ripresa)
+    SFSweep *_sweep; double _epochSeen;
+    BOOL _hasInk;            // AUDIT (05/12): qualcosa da cancellare dall'ultimo azzeramento (a monitor spento il reset è per frame)
+    double _co2Base; NSTimeInterval _co2LowSince;          // ANDROID (OP-01): autoScale = 4 (capnogramma)
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -25,11 +32,13 @@ static const int kEraseGap   = 14;    // pixel cancellati davanti al cursore
         self.contentMode = UIViewContentModeRedraw;
         _traceColor = [UIColor greenColor];
         _minValue = -1; _maxValue = 1; _sweepSpeed = 100;
+        _sweep = [[SFSweep alloc] initWithSpeed:100]; _epochSeen = [SFSweep epoch];
+        gSFTraceViewsAlive++;
     }
     return self;
 }
 
-- (void)dealloc { free(_values); free(_marks); free(_dash); }
+- (void)dealloc { free(_values); free(_marks); free(_dash); gSFTraceViewsAlive--; }
 - (double)noise { _rng = _rng * 1664525u + 1013904223u; return ((_rng >> 8) / 8388608.0) - 1.0; }
 
 - (void)ensureBuffer {
@@ -41,16 +50,27 @@ static const int kEraseGap   = 14;    // pixel cancellati davanti al cursore
     _marks = calloc((size_t)_width, 1);
     _dash = calloc((size_t)_width, 1);
     for (int i = 0; i < _width; i++) _values[i] = NAN;
-    _cursor = 0;
+    _hasInk = NO;
+    _cursor = _sweep.lastPix == SFSweepNoPix ? 0 : (int)[SFSweep colOf:_sweep.lastPix + 1 w:_width];
 }
+
+- (void)setSweepSpeed:(double)v { if (v > 0 && v != _sweepSpeed) { _sweepSpeed = v; [_sweep setSpeed:v]; } }
 
 - (void)layoutSubviews { [super layoutSubviews]; [self ensureBuffer]; }
 
 - (void)resetAtTime:(NSTimeInterval)t {
     [self ensureBuffer];
-    for (int i = 0; i < _width; i++) { _values[i] = NAN; _marks[i] = 0; _dash[i] = 0; }
-    _cursor = 0; _lastT = t; _fraction = 0; _hasTime = YES; _edgeKind = 0;
-    [self setNeedsDisplay];
+    // AUDIT PRESTAZIONI (05/12): a monitor spento o in pausa i layout azzerano le tracce a OGNI frame: se la traccia è già
+    // vuota non si cancella né si ridisegna di nuovo (prima: tutte le tracce ridisegnate per intero 30 volte al secondo)
+    BOOL ink = _hasInk;
+    if (ink) for (int i = 0; i < _width; i++) { _values[i] = NAN; _marks[i] = 0; _dash[i] = 0; }
+    _hasInk = NO;
+    // ANDROID (sincronia polso 22/11): il cursore resta alla colonna dell'istante t (non torna a sinistra): un tracciato
+    // azzerato da solo (cambio di derivazione, piastre) resta allineato agli altri
+    _epochSeen = [SFSweep epoch];
+    [_sweep reset:t]; _cursor = (int)[SFSweep colOf:_sweep.lastPix + 1 w:_width];
+    _lastT = t; _hasTime = YES; _edgeKind = 0;
+    if (ink) [self setNeedsDisplay];
 }
 
 - (void)setDisconnected:(BOOL)d {
@@ -65,16 +85,22 @@ static const int kEraseGap   = 14;    // pixel cancellati davanti al cursore
 
 - (BOOL)advanceTo:(NSTimeInterval)t {
     [self ensureBuffer];
-    if (!_hasTime) { _lastT = t; _hasTime = YES; return NO; }
-    double dt = t - _lastT;
-    if (dt <= 0) return NO;
-    if (dt > 1.0) { _lastT = t - 1.0; dt = 1.0; }   // dopo una pausa lunga non recuperare tutto
-    double px = dt * self.sweepSpeed + _fraction;
-    int n = (int)floor(px);
-    _fraction = px - n;
+    // ANDROID (onde 22/11): origine comune cambiata (accensione, cambio di layout, ripresa): la traccia riparte pulita
+    if (_hasTime && _epochSeen != [SFSweep epoch]) { [self resetAtTime:t]; return YES; }
+    if (!_hasTime) { _epochSeen = [SFSweep epoch]; [_sweep reset:t]; _cursor = (int)[SFSweep colOf:_sweep.lastPix + 1 w:_width]; _lastT = t; _hasTime = YES; return NO; }
+    // pixel nuovi dall'orologio assoluto (dopo una pausa lunga solo l'ultimo secondo; le colonne saltate si svuotano)
+    int n = (int)[_sweep advance:t];
     if (n <= 0) return NO;
+    _hasInk = YES;
+    int64_t p0 = _sweep.lastPix - n + 1;
+    if (_sweep.skipped > 0) {
+        int k = (int)MIN(_sweep.skipped, (int64_t)_width);
+        for (int g = 0; g < k; g++) { int j = (int)[SFSweep colOf:p0 - 1 - g w:_width]; _values[j] = NAN; _marks[j] = 0; _dash[j] = 0; }
+        if (k >= _width) [self setNeedsDisplay];
+    }
+    _cursor = (int)[SFSweep colOf:p0 w:_width];
     double secPerPx = 1.0 / self.sweepSpeed;
-    NSTimeInterval tPix = _lastT;
+    NSTimeInterval tPix = [_sweep timeOf:p0];
     int startCursor = _cursor;
     for (int i = 0; i < n; i++) {
         // tra i sottocampioni tengo quello più lontano dalla linea di base (picchi visibili)
@@ -138,6 +164,25 @@ static const int kEraseGap   = 14;    // pixel cancellati davanti al cursore
         }
         return;
     }
+    if (self.autoScale == 4) {
+        // ANDROID (OP-01): capnogramma: scala del layout e, se serve, 75/100/150 come i capnografi veri (mai una curva
+        // tagliata in silenzio): sale appena il picco supera il 92% della scala, torna giù dopo 10 s sotto il 40% della scala inferiore
+        if (_co2Base <= 0) _co2Base = _maxValue;
+        double steps[4]; int ns = 0; steps[ns++] = _co2Base;
+        for (int i = 0; i < 3; i++) { double v = (double[]){75, 100, 150}[i]; if (v > _co2Base) steps[ns++] = v; }
+        double top = steps[ns - 1];
+        for (int i = 0; i < ns; i++) if (mx <= steps[i] * 0.92) { top = steps[i]; break; }
+        NSTimeInterval now = CACurrentMediaTime();
+        if (top > _maxValue) { _maxValue = top; _co2LowSince = 0; [self setNeedsDisplay]; }
+        else if (top < _maxValue) {
+            double lower = _co2Base; for (int i = 0; i < ns; i++) if (steps[i] < _maxValue) lower = steps[i];
+            if (mx < lower * 0.40 || top <= lower) {
+                if (_co2LowSince <= 0) _co2LowSince = now;
+                else if (now - _co2LowSince > 10) { _maxValue = top; _co2LowSince = 0; [self setNeedsDisplay]; }
+            } else _co2LowSince = 0;
+        } else _co2LowSince = 0;
+        return;
+    }
     if (self.autoScale == 2) {
         static const double scales[] = {100, 150, 200, 250, 300};
         double top = 300;
@@ -156,6 +201,13 @@ static const int kEraseGap   = 14;    // pixel cancellati davanti al cursore
     }
 }
 
+// AUDIT (05/12): etichetta, colore e scala cambiati = ridisegno completo (prima li ridisegnava il reset per frame a monitor spento)
+- (void)setLabel:(NSString *)l { if ((l == nil && _label == nil) || [l isEqualToString:_label]) return; _label = [l copy]; [self setNeedsDisplay]; }
+- (void)setTraceColor:(UIColor *)c { if (c == _traceColor || [c isEqual:_traceColor]) return; _traceColor = c; [self setNeedsDisplay]; }
+- (void)setMinValue:(double)v { if (v != _minValue) { _minValue = v; [self setNeedsDisplay]; } }
+- (void)setShowScaleLabels:(BOOL)v { if (v != _showScaleLabels) { _showScaleLabels = v; [self setNeedsDisplay]; } }
+- (void)setFilled:(BOOL)v { if (v != _filled) { _filled = v; [self setNeedsDisplay]; } }
+
 // Cambio di scala (es. ART): ridisegno completo, solo se il valore cambia davvero.
 - (void)setMaxValue:(double)v { if (v != _maxValue) { _maxValue = v; [self setNeedsDisplay]; } }
 
@@ -167,6 +219,13 @@ static const int kEraseGap   = 14;    // pixel cancellati davanti al cursore
 }
 
 - (void)drawRect:(CGRect)rect {
+    [SFPerfProbe countDraw:0 columns:rect.size.width];
+    CFTimeInterval perfT0 = [SFPerfProbe enabled] ? CACurrentMediaTime() : 0;
+    [self drawTraceInRect:rect];
+    if (perfT0 > 0) [SFPerfProbe drawCost:CACurrentMediaTime() - perfT0];
+}
+
+- (void)drawTraceInRect:(CGRect)rect {
     CGContextRef ctx = UIGraphicsGetCurrentContext();
     CGRect b = self.bounds;
     [[UIColor blackColor] setFill];
@@ -193,7 +252,7 @@ static const int kEraseGap   = 14;    // pixel cancellati davanti al cursore
         for (int x = fx0; x < fx1; x++) {
             float v = _values[x];
             if (isnan(v) || _dash[x]) continue;
-            CGFloat yv = top + h * (CGFloat)(1.0 - MAX(-0.05, MIN(1.05, (v - self.minValue) / range)));
+            CGFloat yv = MAX(top, top + h * (CGFloat)(1.0 - MAX(-0.05, MIN(1.05, (v - self.minValue) / range))));
             if (yBase - yv < 1) continue;
             CGContextMoveToPoint(ctx, x + 0.5, yBase); CGContextAddLineToPoint(ctx, x + 0.5, yv);
         }
@@ -216,7 +275,9 @@ static const int kEraseGap   = 14;    // pixel cancellati davanti al cursore
         if (x > 0 && _dash[x] != _dash[x - 1]) penDown = NO;
         double norm = (v - self.minValue) / range;
         norm = MAX(-0.05, MIN(1.05, norm));
-        CGFloat y = top + h * (CGFloat)(1.0 - norm);
+        // iPAD (verifica 05/12, «l'onda ECG arriva troppo in cima»): la curva resta nel suo canale — mai sopra il margine
+        // dell'etichetta (top) né oltre il fondo, dove comincia il canale successivo
+        CGFloat y = MAX(top, MIN(b.size.height - 2, top + h * (CGFloat)(1.0 - norm)));
         if (!penDown) { CGContextMoveToPoint(ctx, x, y); penDown = YES; }
         else CGContextAddLineToPoint(ctx, x, y);
     }

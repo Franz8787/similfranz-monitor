@@ -1,1563 +1,1140 @@
-#import "SimulationState.h"
+// Portato da core-state/.../SimulationState.kt (cuore Android) — back-port 04/12/2026
+// Parte 2 di 2: la classe SimulationState (costanti, SLDefibInfo e SLSnapshot sono in SimulationStateSnapshot.m).
+// Il Kotlin è un file solo; qui è diviso per dimensione (stesso ordine delle righe):
+//   SimulationState.m           righe    1–1360  costanti, init, reset, tempo clinico, rampe, ritmo, EtCO2/ART in RCP,
+//                                                 ventilazione, preludio, FV, morfologia, transizioni, catene
+//   SimulationState+Defib.m     righe 1362–2627  defibrillatore, DAE, pacing, guasti, RCP, metriche
+//   SimulationState+State.m     righe 2628–3087 + 3728–3989  export/restore, snapshot, tick, NIBP, stateDictionary
+//   SimulationState+Commands.m  righe 3088–3727  applyCommand
+// Le ivar condivise stanno in SimulationState+Private.h (nomi = campi Kotlin).
+// SimulaFranz_Monitor — modello clinico SIMULATO (nessun dato reale).
+// Thread-safe: tutti gli accessi sono serializzati con @synchronized(self).
+#import "SimulationState+Private.h"
+#import "SimulationState+Drugs.h"   // 05/12 farmaci
+#import "SFRhythmOnset.h"
+#import "SFEcgMorphology.h"
+#import "SFFunzioni2211.h"
+#import "SFMonitorNumerics.h"
+#import "SFWallClock.h"
+#import "SFLayoutCatalog.h"
 
-NSString *const SLRhythmSinus              = @"sinus";
-NSString *const SLRhythmSinusTachycardia   = @"sinus_tachycardia";
-NSString *const SLRhythmSinusBradycardia   = @"sinus_bradycardia";
-NSString *const SLRhythmAtrialFibrillation = @"afib";
-NSString *const SLRhythmVentricularTachy   = @"vt";
-NSString *const SLRhythmVentricularTachyPulse = @"vt_pulse";
-NSString *const SLRhythmVentricularFib     = @"vf";
-NSString *const SLRhythmAsystole           = @"asystole";
-NSString *const SLRhythmPEA                = @"pea";
+NSString *const kSLCmdErrorName = @"SLCmdError";
 
-NSString *const SLSensorECG   = @"ecg";
-NSString *const SLSensorSpO2  = @"spo2";
-NSString *const SLSensorOxi   = @"oxi";
-NSString *const SLSensorNIBP  = @"nibp";
-NSString *const SLSensorEtCO2 = @"etco2";
-NSString *const SLSensorART   = @"art";
-NSString *const SLSensorTemp  = @"temp";
-NSString *const SLSensorPads  = @"pads";
+void SLFail(NSString *msg) { @throw [NSException exceptionWithName:kSLCmdErrorName reason:msg userInfo:nil]; }
 
-// Defibrillatore: tempi (s)
-static const double kAedAnalysisTime = 8.0;     // analisi del ritmo del DAE
-static const double kAedReadyTimeout = 60.0;    // DAE carico: se non si preme SHOCK entro 60 s, carica annullata
-static const double kManualReadyTimeout = 60.0; // manuale carico: scarica interna dopo 60 s
-static double SLChargeTime(NSInteger j) { return 1.0 + j * 0.02; }   // 150 J ~4 s, 200 J ~5 s
+BOOL SLIsBool(id v) { return [v isKindOfClass:[NSNumber class]] && CFGetTypeID((__bridge CFTypeRef)v) == CFBooleanGetTypeID(); }
+BOOL SLIsTrue(id v) { return SLIsBool(v) && [v boolValue]; }
+NSNumber *SLNum(id v) { return ([v isKindOfClass:[NSNumber class]] && !SLIsBool(v)) ? v : nil; }
+BOOL SLEq(id v, NSString *s) { return [v isKindOfClass:[NSString class]] && [v isEqualToString:s]; }
 
-// Range di validazione (valori simulati)
-static const NSInteger kHRMin = 0,    kHRMax = 300;
-static const NSInteger kSpO2Min = 0,  kSpO2Max = 100;
-static const NSInteger kRRMin = 0,    kRRMax = 60;
-static const NSInteger kEtCO2Min = 0, kEtCO2Max = 150;
-static const NSInteger kSysMin = 0,   kSysMax = 300;
-static const NSInteger kDiaMin = 0,   kDiaMax = 200;
-
-// Profilo NIBP (oscillometrico simulato)
-static const double kNibpStep = 8.0;        // mmHg per gradino
-static const double kNibpStepTime = 1.1;    // s per gradino
-static const double kNibpDumpTime = 1.6;    // s scarico finale
-static const double kNibpLeakTime = 5.0;    // s di tentativo con bracciale non collegato
-
-// validatori (definiti più avanti)
-static BOOL SLIntValue(id v, NSInteger min, NSInteger max, NSInteger *out, NSString *name, NSString **err);
-static BOOL SLBoolValue(id v, BOOL *out, NSString *name, NSString **err);
-
-// lato del corpo di una posizione: "upper_arm_r" / "finger_r3" / "radial_l" -> "r" / "l"; nil se centrale
-static NSString *SLSiteSide(NSString *site) {
-    if (![site isKindOfClass:[NSString class]]) return nil;
-    for (NSString *tok in [site componentsSeparatedByString:@"_"]) {
-        if (tok.length >= 1 && ([tok hasPrefix:@"r"] || [tok hasPrefix:@"l"]) &&
-            (tok.length == 1 || [[tok substringFromIndex:1] rangeOfCharacterFromSet:[[NSCharacterSet decimalDigitCharacterSet] invertedSet]].location == NSNotFound))
-            return [tok substringToIndex:1];
-    }
-    return nil;
-}
-
-// posizione di serie quando una regia collega il sensore senza dire dove (uguale in tutte le regie)
-static NSString *SLDefaultSite(NSString *sensor) {
-    return @{ @"spo2": @"finger_l2", @"nibp": @"upper_arm_r", @"art": @"radial_l", @"oxi": @"finger_r2" }[sensor];
-}
-// la linea arteriosa è a valle di un bracciale sul braccio dello stesso lato (radiale, ulnare, brachiale)
-static BOOL SLArmArterySite(NSString *site) {
-    return [site isKindOfClass:[NSString class]] && ([site hasPrefix:@"radial"] || [site hasPrefix:@"ulnar"] || [site hasPrefix:@"brachial"]);
-}
-
-#pragma mark - Snapshot
-
-@interface SLSnapshot ()
-@property (nonatomic, readwrite) NSUInteger revision;
-@property (nonatomic, readwrite, copy) NSString *rhythm;
-@property (nonatomic, readwrite) NSInteger heartRate, spo2, respRate, etco2, systolic, diastolic;
-@property (nonatomic, readwrite) BOOL spo2SignalValid, spo2SignalSetting, spo2CuffOccluded, artCuffOccluded;
-@property (nonatomic, readwrite, copy) NSDictionary<NSString *, NSString *> *sensorSites;
-@property (nonatomic, readwrite) BOOL ecgConnected, spo2Connected, nibpConnected, etco2Connected, artConnected;
-@property (nonatomic, readwrite) BOOL oxiConnected, oxiCuffOccluded, oxiPower, oxiOnline;
-@property (nonatomic, readwrite) NSTimeInterval oxiSensorSince;
-@property (nonatomic, readwrite) NSInteger oxiVolume, oxiMutedRemaining;
-@property (nonatomic, readwrite, copy) NSDictionary<NSString *, NSNumber *> *oxiLimits;
-@property (nonatomic, readwrite) BOOL tempConnected, padsConnected;
-@property (nonatomic, readwrite) NSInteger spo2DelaySec, temperatureTenths, crtTenths;
-@property (nonatomic, readwrite) BOOL spo2Searching, spo2Acquiring, spo2LowPerfusionFlag, crtEnabled;
-@property (nonatomic, readwrite) NSInteger crtAssessSeq;
-@property (nonatomic, readwrite) NSInteger patientMotion, patientMotionRemaining;
-@property (nonatomic, readwrite) BOOL operatorTouch;
-@property (nonatomic, readwrite, copy) NSString *layout;
-@property (nonatomic, readwrite) BOOL devicePowered;
-@property (nonatomic, readwrite, strong) SLDefibInfo *defib;
-@property (nonatomic, readwrite) SLNibpStatus nibpStatus;
-@property (nonatomic, readwrite, copy) NSString *nibpError;
-@property (nonatomic, readwrite) NSInteger nibpLastSystolic, nibpLastDiastolic;
-@property (nonatomic, readwrite) NSTimeInterval nibpStartedAt;
-@property (nonatomic, readwrite) NSDate *nibpMeasuredAt;
-@property (nonatomic, readwrite) BOOL alarmsMuted, qrsBeepEnabled, simulationRunning;
-@property (nonatomic, readwrite) NSTimeInterval scenarioTime;
-@property (nonatomic, readwrite) NSInteger volume;
-@property (nonatomic, readwrite) NSInteger alarmsMutedRemaining;
-@property (nonatomic, readwrite, copy) NSDictionary<NSString *, NSNumber *> *alarmLimits;
-@property (nonatomic, readwrite) BOOL autoPhysiology;
-@property (nonatomic, readwrite) BOOL cprActive, ventilationManual;
-@property (nonatomic, readwrite, copy) NSArray<NSNumber *> *breathTimes;
-@property (nonatomic, readwrite) double respRateSet;
-@property (nonatomic, readwrite) NSInteger etco2Set;
-@property (nonatomic, readwrite, copy) NSDictionary<NSString *, NSNumber *> *alarmEnabled;
-@property (nonatomic, readwrite) NSInteger nibpIntervalMin;
-@property (nonatomic, readwrite) NSTimeInterval nibpNextAt;
-@property (nonatomic, readwrite, copy) NSDictionary *transitions, *chain;
-// parametri del ciclo NIBP fissati all'avvio
-@property (nonatomic) double nibpTarget, nibpEnd;
-@property (nonatomic) BOOL nibpCuffOK;
-@end
-
-@interface SLDefibInfo ()
-@property (nonatomic, readwrite) SLDefibMode mode;
-@property (nonatomic, readwrite) BOOL pacePaused, paceLeadsOff;
-@property (nonatomic, readwrite) NSInteger paceSetRate;
-@property (nonatomic, readwrite) BOOL padsConnected, sync, syncPending, aedShockAdvised, lastShockSynced, paceDemand, paceRunning,
-                                 paceActive, paceCapture, paceMechanical, voiceEnabled;
-@property (nonatomic, readwrite) NSInteger energy, chargedEnergy, aedRemaining, shockCount, lastShockEnergy, paceRate, paceOutput;
-@property (nonatomic, readwrite) SLDefibCharge charge;
-@property (nonatomic, readwrite) double chargeProgress;
-@property (nonatomic, readwrite) NSTimeInterval syncPendingSince, lastShockAt, sessionStart;
-@property (nonatomic, readwrite) SLAedPhase aedPhase;
-@property (nonatomic, readwrite, copy) NSString *message, *voicePrompt;
-@property (nonatomic, readwrite) NSUInteger promptSeq;
-@property (nonatomic, readwrite, copy) NSArray<NSDictionary *> *events;
-@end
-@implementation SLDefibInfo
-@end
-
-@implementation SLSnapshot
-- (NSInteger)limit:(NSString *)key { return [self.alarmLimits[key] integerValue]; }
-- (NSInteger)pulseRate {
-    if (self.defib.paceMechanical) return self.defib.paceRate;   // pacing con cattura meccanica
-    // FA rapida: alcuni battiti non generano un polso periferico valido (deficit di polso)
-    if ([self.rhythm isEqualToString:SLRhythmAtrialFibrillation] && self.heartRate > 100)
-        return (NSInteger)lround(self.heartRate * (1.0 - MIN(0.25, (self.heartRate - 100) / 400.0)));
-    return self.heartRate;
-}
-- (BOOL)alarmOn:(NSString *)param { NSNumber *n = self.alarmEnabled[param]; return n ? n.boolValue : YES; }
-// Polso: dal ritmo; durante il pacing con cattura decide la cattura meccanica (QRS stimolati che generano pressione o no)
-- (BOOL)pulsePresent { return self.defib.paceCapture ? self.defib.paceMechanical : [SimulationState rhythmHasPulse:self.rhythm]; }
-- (BOOL)ecgOrganized {
-    return !([self.rhythm isEqualToString:SLRhythmVentricularFib] || [self.rhythm isEqualToString:SLRhythmAsystole]);
-}
-- (BOOL)spo2Displayable { return self.spo2Connected && self.spo2SignalValid && self.pulsePresent && !self.spo2Acquiring; }
-- (BOOL)lowPerfusion { return self.spo2Displayable && (self.systolic < 70 || self.spo2LowPerfusionFlag || self.patientMotion == 2); }
-- (NSInteger)displayedHeartRate {
-    if (!self.ecgConnected) return -1;                       // elettrodi staccati
-    if (self.defib.paceCapture) return self.defib.paceRate;  // il monitor conta i battiti stimolati
-    if ([self.rhythm isEqualToString:SLRhythmVentricularFib]) return -1;
-    if ([self.rhythm isEqualToString:SLRhythmAsystole]) return 0;
-    return self.heartRate;
-}
-- (NSInteger)meanArterialPressure {
-    if (self.nibpLastSystolic < 0 || self.nibpLastDiastolic < 0) return -1;
-    return (self.nibpLastSystolic + 2 * self.nibpLastDiastolic) / 3;
-}
-- (NSInteger)artDisplayedSystolic {
-    if (!self.artConnected) return -1;
-    if (self.artCuffOccluded) return 26;                     // bracciale chiuso a monte: curva piatta, nessuna pulsatilità
-    return self.pulsePresent ? self.systolic : 20;           // arresto: pressione di riempimento sistemico
-}
-- (NSInteger)artDisplayedDiastolic {
-    if (!self.artConnected) return -1;
-    if (self.artCuffOccluded) return 24;
-    return self.pulsePresent ? self.diastolic : 18;
-}
-
-static double SLNibpTotalDuration(SLSnapshot *s) {
-    if (!s.nibpCuffOK) return kNibpLeakTime;
-    double inflate = 2.0 + s.nibpTarget / 40.0;
-    double steps = ceil((s.nibpTarget - s.nibpEnd) / kNibpStep);
-    return inflate + steps * kNibpStepTime + kNibpDumpTime;
-}
-
-- (SLNibpPhase)nibpPhaseAt:(NSTimeInterval)t pressure:(double *)pressure step:(NSInteger *)step {
-    if (pressure) *pressure = 0;
-    if (step) *step = -1;
-    if (self.nibpStatus != SLNibpMeasuring) return SLNibpPhaseNone;
-    double el = t - self.nibpStartedAt;
-    if (el < 0) el = 0;
-    if (!self.nibpCuffOK) {                                   // bracciale staccato: la pompa gira a vuoto
-        if (pressure) *pressure = MIN(4.0, el * 2.0);
-        return el < kNibpLeakTime ? SLNibpPhaseInflating : SLNibpPhaseDone;
-    }
-    double inflate = 2.0 + self.nibpTarget / 40.0;
-    if (el < inflate) {
-        if (pressure) *pressure = self.nibpTarget * pow(el / inflate, 0.85);
-        return SLNibpPhaseInflating;
-    }
-    el -= inflate;
-    NSInteger steps = (NSInteger)ceil((self.nibpTarget - self.nibpEnd) / kNibpStep);
-    if (el < steps * kNibpStepTime) {
-        NSInteger k = (NSInteger)floor(el / kNibpStepTime);
-        double within = el - k * kNibpStepTime;
-        double hi = self.nibpTarget - k * kNibpStep, lo = MAX(self.nibpEnd, hi - kNibpStep);
-        double p = within < 0.18 ? hi - (hi - lo) * (within / 0.18) : lo;   // la valvola scarica in ~180 ms
-        if (pressure) *pressure = p;
-        if (step) *step = k;
-        return SLNibpPhaseDeflating;
-    }
-    el -= steps * kNibpStepTime;
-    if (el < kNibpDumpTime) {
-        if (pressure) *pressure = self.nibpEnd * exp(-el * 3.0);
-        return SLNibpPhaseDumping;
-    }
-    return SLNibpPhaseDone;
-}
-@end
-
-#pragma mark - SimulationState
-
-@implementation SimulationState {
-    NSUInteger _revision;
-    NSString *_rhythm;
-    NSInteger _hr, _spo2, _rr, _etco2, _sys, _dia, _volume;
-    BOOL _spo2Valid, _muted, _running, _qrsBeep;
-    double _scenAccum;                         // secondi di scenario accumulati nelle fasi "in corsa"
-    NSTimeInterval _scenSince;                 // clock dell'ultima ripresa (0 = in pausa)
-    BOOL _ecgOn, _spo2On, _nibpOn, _etco2On, _artOn;
-    NSMutableDictionary<NSString *, NSString *> *_sites;   // sensore -> posizione sul paziente
-    NSTimeInterval _mutedUntil;
-    SLNibpStatus _nibpStatus;
-    NSString *_nibpError;
-    NSTimeInterval _nibpStartedAt;
-    double _nibpTarget, _nibpEnd;
-    BOOL _nibpCuffOK;
-    NSInteger _nibpLastSys, _nibpLastDia;
-    NSDate *_nibpMeasuredAt;
-    NSMutableDictionary<NSString *, NSNumber *> *_limits;
-    // transizioni (rampe lineari) e catene
-    NSMutableDictionary<NSString *, NSDictionary *> *_ramps;   // param -> {from,to,start,dur}
-    BOOL _autoPhysio;
-    NSDictionary<NSString *, NSNumber *> *_baseline;           // valori pre-arresto per il ROSC
-    NSArray<NSDictionary *> *_chainSteps;
-    NSString *_chainName;
-    NSInteger _chainIndex;
-    NSTimeInterval _chainPhaseStart;
-    BOOL _chainActive, _chainWaiting;
-    NSTimeInterval _rampStartOverride;
-    NSMutableDictionary<NSString *, NSNumber *> *_alarmOn;   // configurazione del monitor (non si azzera col reset)
-    NSInteger _nibpInterval;
-    NSTimeInterval _nibpNext;
-    BOOL _cpr;
-    NSInteger _dEvSeq;                            // numero progressivo degli eventi del defibrillatore
-    NSMutableArray<NSNumber *> *_breaths;          // insufflazioni segnalate dall'istruttore (ventilazione manuale)
-    NSMutableArray<NSDictionary *> *_scheduled;      // rampe programmate nel futuro (es. picco EtCO2 al ROSC)
-    NSTimeInterval _apneaSince; NSInteger _spo2PreApnea;
-    // sonde aggiuntive, acquisizione SpO2, temperatura, refill
-    BOOL _tempOn, _padsOn, _spo2LowPerf;
-    // saturimetro palmare (SimulaFranz_Saturimetro): sensore, accensione, limiti, volume, silenziamento, ultimo contatto
-    BOOL _oxiOn, _oxiPower; NSTimeInterval _oxiConnAt, _oxiMutedUntil, _oxiSeenAt; NSInteger _oxiVolume;
-    NSMutableDictionary<NSString *, NSNumber *> *_oxiLimits;
-    NSInteger _motion; NSTimeInterval _motionUntil, _aedMotionSaidAt, _touchUntil; BOOL _nibpMotionHit;
-    NSInteger _spo2Delay, _spo2Stage;            // stage: 1 ricerca, 2 acquisizione, 3 valore pronto
-    NSTimeInterval _spo2ConnAt;
-    NSInteger _tempT, _crtT;
-    BOOL _crtOn; NSString *_layout; NSInteger _crtSeq;              // impostazioni del monitor: non si azzerano con il reset
-    // defibrillatore
-    SLDefibMode _dMode;
-    NSInteger _dEnergy, _dChargedEnergy;
-    SLDefibCharge _dCharge;
-    NSTimeInterval _dChargeStart, _dChargeDur, _dReadyAt;
-    BOOL _dSync, _dSyncPending; NSTimeInterval _dSyncSince;
-    SLAedPhase _aedPhase; NSTimeInterval _aedPhaseStart; BOOL _aedAdvised, _aedMotion;
-    NSString *_dNote; NSTimeInterval _dNoteAt;   // messaggio transitorio (shock erogato, carica annullata...)
-    NSString *_dVoice; NSUInteger _dPromptSeq;
-    NSInteger _dShocks, _dLastEnergy; NSTimeInterval _dLastShock, _dSession; BOOL _dLastSync;
-    NSInteger _pRate, _pOut; BOOL _pDemand, _pRun, _pPaused;
-    NSMutableArray<NSDictionary *> *_dEvents;
-    NSString *_dEpisode; NSInteger _dEff, _cvEff;
-    BOOL _dDecision; NSString *_dDecisionFrom; NSInteger _dDecisionShock, _dDecisionEnergy; BOOL _dDecisionSync;   // esito dello shock in attesa dell'istruttore
-    NSMutableDictionary *_dCfg;                  // configurazione dell'istruttore (non si azzera col reset)
-}
-
-+ (NSArray<NSNumber *> *)nibpIntervals { return @[@0, @1, @2, @3, @5, @10, @15, @30, @60]; }
-// Energie selezionabili (bifasico; 300/360 J come i alcuni dispositivi)
-// Layout con il nome mostrato nei menu (monitor e controller): i controller leggono questo elenco dallo stato,
-// così i nomi stanno in un posto solo. I primi tre sono i layout ORIGINALI di similFranz; quelli che seguono
-// (repliche di dispositivi in commercio) esistono solo nella versione privata: con SF_PUBLIC non vengono compilati.
-+ (NSArray<NSDictionary<NSString *, NSString *> *> *)layoutCatalog {
-    NSMutableArray *a = [@[@{@"id": @"generic_icu", @"name": @"ICU"}, @{@"id": @"extrah", @"name": @"extraH"}, @{@"id": @"dae", @"name": @"DAE"}] mutableCopy];
-    return a;
-}
-+ (NSArray<NSString *> *)supportedLayouts { return [[self layoutCatalog] valueForKey:@"id"]; }
-
-+ (NSArray<NSNumber *> *)defibEnergies {
-    // unione delle energie dei layout (GENERIC ICU, alcuni dispositivi, alcuni dispositivi: 1-10, 15, 20, 30, 50, 70, 100, 150, 170, 200, 300, 360)
-    // + scala alcuni dispositivi (125, 175, 225, 250, 275, 325) e alcuni dispositivi (75)
-    return @[@1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @15, @20, @30, @50, @70, @75, @85, @100, @120, @125, @150, @170, @175,
-             @200, @225, @250, @275, @300, @325, @360];
-}
-static NSDictionary *SLDefibDefaultConfig(void) {
+NSDictionary *SLDefibDefaultConfig(void) {
     return @{ @"shocks_to_convert": @1, @"min_energy_j": @120, @"post_shock_rhythm": @"sinus",
               @"cv_shocks_to_convert": @1, @"cv_min_energy_j": @100, @"cv_post_rhythm": @"sinus",
               @"unsync_shock_vf": @YES, @"sync_stays_on": @NO,
               @"capture_threshold_ma": @70, @"capture_possible": @YES, @"mechanical_capture": @YES,
               @"aed_energy_j": @150, @"aed_cpr_s": @120, @"voice_prompts": @YES,
-              @"outcome_mode": @"instructor" };   // instructor (di serie) = dopo ogni shock, anche sincronizzato, decide l'istruttore; auto = regole qui sopra
+              @"outcome_mode": @"instructor",   // instructor (di serie) = dopo ogni shock decide l'istruttore; auto = regole qui sopra
+              // ANDROID (funzioni 21/11): tutte facoltative, i valori di serie lasciano il comportamento di prima.
+              @"aed_ped_energy_j": @50,         // energia del DAE con placche pediatriche o in modalità bambino
+              @"device_realism": @NO,           // comportamenti fedeli dei dispositivi (SLLayoutTimingFor)
+              @"auto_advance": @NO,             // avanzamenti automatici annullabili
+              @"false_capture": @NO };          // pacing: spike visibili ma nessuna cattura anche sopra soglia
+}
+
+// ANDROID (analisi 21/11, 1.7): energia di serie della PRIMA scarica del DAE per layout (adulto).
+NSInteger SLAedDefaultEnergy(NSString *layout) {
+    return 150;
+}
+// ANDROID (difetti clinici 22/11, AE-06/AE-07): energia manuale di serie e limiti del dispositivo per layout
+NSInteger SLManualDefaultEnergyFor(NSString *layout) {
+    return SLManualDefaultEnergy;
+}
+NSInteger SLMaxEnergy(NSString *layout) {
+    return 360;
+}
+void SLPacerRateRange(NSString *layout, NSInteger *lo, NSInteger *hi) {
+    *lo = 30; *hi = 210;
+}
+NSInteger SLPacerMaxMa(NSString *layout) {
+    return 200;
 }
 
 // Parametri modificabili con transizioni temporizzate e relativi range
-static NSDictionary *SLParamRanges(void) {
-    return @{ @"heart_rate_bpm": @[@0, @300], @"spo2_percent": @[@0, @100], @"respiratory_rate_rpm": @[@0, @60],
-              @"etco2_mmhg": @[@0, @150], @"systolic_mmhg": @[@0, @300], @"diastolic_mmhg": @[@0, @200] };
+NSDictionary<NSString *, NSArray<NSNumber *> *> *SLParamRanges(void) {
+    static NSDictionary *d; static dispatch_once_t once;
+    dispatch_once(&once, ^{ d = @{ @"heart_rate_bpm": @[@0, @300], @"spo2_percent": @[@0, @100], @"respiratory_rate_rpm": @[@0, @60],
+                                   @"etco2_mmhg": @[@0, @150], @"systolic_mmhg": @[@0, @300], @"diastolic_mmhg": @[@0, @200],
+                                   @"cvp_mmhg": @[@0, @40] }; });   // ANDROID (IN-13): PVC in rampa come gli altri parametri
+    return d;
 }
-
-// Limiti predefiniti (adulto) e range ammessi per ciascun limite
-+ (NSDictionary<NSString *, NSNumber *> *)defaultAlarmLimits {
-    return @{ @"hr_low": @50, @"hr_high": @120, @"spo2_low": @90, @"rr_low": @8, @"rr_high": @30,
-              @"etco2_low": @25, @"etco2_high": @50, @"sys_low": @90, @"sys_high": @180 };
-}
-+ (NSDictionary<NSString *, NSNumber *> *)defaultOximeterLimits {
-    return @{ @"spo2_low": @85, @"spo2_high": @100, @"pr_low": @30, @"pr_high": @170 };   // come il PM10N di riferimento
-}
-static NSDictionary *SLOxiLimitRanges(void) {
+NSDictionary<NSString *, NSArray<NSNumber *> *> *SLOxiLimitRanges(void) {
     return @{ @"spo2_low": @[@20, @99], @"spo2_high": @[@21, @100], @"pr_low": @[@20, @240], @"pr_high": @[@25, @250] };
 }
-static NSDictionary *SLLimitRanges(void) {
+NSDictionary<NSString *, NSArray<NSNumber *> *> *SLLimitRanges(void) {
     return @{ @"hr_low": @[@15, @250], @"hr_high": @[@20, @300], @"spo2_low": @[@50, @99],
               @"rr_low": @[@1, @50], @"rr_high": @[@5, @60], @"etco2_low": @[@1, @90], @"etco2_high": @[@10, @150],
               @"sys_low": @[@30, @250], @"sys_high": @[@50, @300] };
 }
 
-+ (NSArray<NSString *> *)supportedRhythms {
-    return @[SLRhythmSinus, SLRhythmSinusTachycardia, SLRhythmSinusBradycardia,
-             SLRhythmAtrialFibrillation, SLRhythmVentricularTachyPulse, SLRhythmVentricularTachy, SLRhythmVentricularFib,
-             SLRhythmAsystole, SLRhythmPEA];
+NSString *SLRhythmName(NSString *r) {
+    NSDictionary *n = @{ SLRhythmSinus: @"sinusale", SLRhythmSinusTachycardia: @"tachicardia sinusale",
+                         SLRhythmSinusBradycardia: @"bradicardia sinusale", SLRhythmAtrialFibrillation: @"FA",
+                         SLRhythmVentricularTachyPulse: @"TV con polso", SLRhythmVentricularTachy: @"TV senza polso",
+                         SLRhythmVentricularFib: @"FV", SLRhythmAsystole: @"asistolia", SLRhythmPEA: @"PEA",
+                         SLRhythmSVT: @"TPSV", SLRhythmAtrialFlutter: @"flutter atriale", SLRhythmTorsades: @"torsione di punta" };
+    return r ? (n[r] ?: r) : @"";
 }
 
-+ (NSArray<NSString *> *)supportedSensors {
-    return @[SLSensorECG, SLSensorSpO2, SLSensorNIBP, SLSensorEtCO2, SLSensorART, SLSensorTemp, SLSensorPads, SLSensorOxi];
+// Validatori. Un booleano non è un numero (come in Kotlin).
+NSInteger SLIntValue(id v, NSInteger min, NSInteger max, NSString *name) {
+    if (![v isKindOfClass:[NSNumber class]] || SLIsBool(v)) SLFail([NSString stringWithFormat:@"%@: numeric value required", name]);
+    double d = [v doubleValue];
+    if (d != d || d < min || d > max)   // d != d -> NaN
+        SLFail([NSString stringWithFormat:@"%@: value out of range [%ld..%ld]", name, (long)min, (long)max]);
+    return SLLround(d);
+}
+BOOL SLBoolValue(id v, NSString *name) {
+    if (!SLIsBool(v)) SLFail([NSString stringWithFormat:@"%@: boolean value required", name]);
+    return [v boolValue];
 }
 
-+ (BOOL)rhythmHasPulse:(NSString *)rhythm {
-    // VT trattata come senza polso (scenario ACLS); PEA = attività elettrica senza polso.
-    return !([rhythm isEqualToString:SLRhythmVentricularFib] ||
-             [rhythm isEqualToString:SLRhythmVentricularTachy] ||
-             [rhythm isEqualToString:SLRhythmAsystole] ||
-             [rhythm isEqualToString:SLRhythmPEA]);
+NSString *SLNibpStatusName(SLNibpStatus s) {
+    switch (s) {
+        case SLNibpMeasuring: return @"measuring";
+        case SLNibpComplete: return @"complete";
+        case SLNibpError: return @"error";
+        default: return @"idle";
+    }
 }
+
+NSString *SLFormatHMS(int64_t ms) {
+    static NSDateFormatter *f; static dispatch_once_t once;
+    dispatch_once(&once, ^{ f = [NSDateFormatter new]; f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]; f.dateFormat = @"HH:mm:ss"; });
+    return [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:ms / 1000.0]];
+}
+
+@implementation SLRamp
++ (instancetype)from:(NSInteger)from to:(NSInteger)to start:(double)start dur:(double)dur {
+    SLRamp *r = [SLRamp new]; r->_from = from; r->_to = to; r->_start = start; r->_dur = dur; return r;
+}
+@end
+@implementation SLScheduled
++ (instancetype)at:(double)at key:(NSString *)key to:(NSInteger)to dur:(double)dur {
+    SLScheduled *s = [SLScheduled new]; s->_at = at; s->_key = [key copy]; s->_to = to; s->_dur = dur; return s;
+}
+@end
+
+static NSString *sAppVersion = @"?";
+
+@implementation SimulationState {
+    BOOL _devicePoweredV;
+    NSString *_powerByV;
+    double _muteDurationV;
+}
+@synthesize clock = _clock;
+
++ (NSString *)appVersion { @synchronized([SimulationState class]) { return sAppVersion; } }
++ (void)setAppVersion:(NSString *)v { @synchronized([SimulationState class]) { sAppVersion = [v copy] ?: @"?"; } }
+
+- (instancetype)init { return [self initWithDeviceId:nil]; }
 
 - (instancetype)initWithDeviceId:(NSString *)deviceId {
-    if ((self = [super init])) {
-        _deviceId = [deviceId copy] ?: @"monitor-01";
-        _muteDuration = 20.0;
-        _clock = ^NSTimeInterval { return [NSProcessInfo processInfo].systemUptime; };
-        [self resetValues];
-        _limits = [[SimulationState defaultAlarmLimits] mutableCopy];   // configurazione del monitor:
-        _autoPhysio = YES;
-        _alarmOn = [@{ @"hr": @YES, @"spo2": @YES, @"art": @YES, @"nibp": @YES, @"rr": @YES, @"etco2": @YES } mutableCopy];
-        _dCfg = [SLDefibDefaultConfig() mutableCopy];
-        _spo2Delay = 0; _crtOn = YES; _layout = @"generic_icu";
-        _revision = 1;                                                   // NON si azzera con reset_scenario
-    }
+    if (!(self = [super init])) return nil;
+    _deviceId = [deviceId copy] ?: @"monitor-01";
+    _powerByV = @"partecipanti";
+    _muteDurationV = 20.0;
+    _clock = ^NSTimeInterval { return [[NSProcessInfo processInfo] systemUptime]; };
+    // valori iniziali dei campi (inizializzatori Kotlin), prima di resetValues
+    rhythm = SLRhythmSinus; layout = @"generic_icu";
+    sites = [NSMutableDictionary new]; limits = [NSMutableDictionary new]; ramps = [NSMutableDictionary new];
+    breaths = [NSMutableArray new]; scheduled = [NSMutableArray new]; breathVals = [NSMutableArray new];
+    oxiVolume = 70; oxiLimits = [[SimulationState defaultOximeterLimits] mutableCopy];
+    vfAmp = SLVfCoarseMv; vfFreq = 1.15; vfManual = -1.0; vfShownAmp = SLVfCoarseMv; vfShownFreq = 1.15;
+    ecgMorph = [SLEcgMorph NORMAL]; atrialHr = 80;
+    mon = [SFMonitorNumerics new];
+    alarmOn = [NSMutableDictionary new];
+    co2Display = @"auto"; cprRateCpm = 110; tabletVolume = -1;
+    dEvents = [NSMutableArray new]; dCfg = [NSMutableDictionary new];
+    padsCable = YES;
+    techAlarms = [NSMutableOrderedSet new]; everOn = [NSMutableOrderedSet new];
+    artZeroed = YES; cvpZeroed = YES;
+    cvpV = 6; cvpWaveK = @"normal"; temp2T = 372;
+    ventModeK = @"spontaneous"; ventRateV = 12; ventTidalV = 450; ventArrestRate = 10; ppvSet = -1.0;
+    alarmDelays = [SLDefaultAlarmDelays() mutableCopy];
+    alarmGate = [SLAlarmGate new]; trend = [SFTrendStore new];
+    techSince = [NSMutableDictionary new]; labs = [NSMutableDictionary new];
+    stEvents = [NSMutableArray new];
+    apCo2 = -1.0; mapS = -1.0; perfStep = -1;
+    faults = [NSMutableOrderedSet new]; faultBeepOn = YES; battShocks = -1;
+    cmShocks = [NSMutableArray new];
+    trendNibpAt = -1;
+    SFRandomSeedAuto(&random);
+
+    [self resetValues];
+    limits = [[SimulationState defaultAlarmLimits] mutableCopy];       // configurazione del monitor:
+    autoPhysio = YES;
+    alarmOn = [@{ @"hr": @YES, @"spo2": @YES, @"art": @YES, @"nibp": @YES, @"rr": @YES, @"etco2": @YES, @"temp": @YES } mutableCopy];
+    dCfg = [SLDefibDefaultConfig() mutableCopy];
+    spo2Delay = 0; crtOn = YES; layout = @"generic_icu";
+    revision = 1;                                                      // NON si azzera con reset_scenario
     return self;
 }
 
-- (instancetype)init { return [self initWithDeviceId:@"monitor-01"]; }
+#pragma mark - Proprietà pubbliche
 
-- (void)resetValues {
-    _rhythm = SLRhythmSinus;
-    _hr = 82; _spo2 = 98; _rr = 16; _etco2 = 35; _sys = 120; _dia = 80;
-    _spo2Valid = YES; _muted = NO; _running = YES; _qrsBeep = YES; _volume = 70;
-    _scenAccum = 0; _scenSince = self.clock ? self.clock() : 0;    // il timer di scenario riparte da zero
-    // Avvio (e reset): paziente appena arrivato, NESSUN sensore collegato; si collegano uno alla volta
-    _ecgOn = NO; _spo2On = NO; _nibpOn = NO; _etco2On = NO; _artOn = NO;
-    _sites = [NSMutableDictionary dictionary];
-    _mutedUntil = 0;
-    _nibpStatus = SLNibpIdle; _nibpError = nil; _nibpStartedAt = 0;
-    _nibpLastSys = -1; _nibpLastDia = -1; _nibpMeasuredAt = nil;
-    _ramps = [NSMutableDictionary dictionary];
-    _scheduled = [NSMutableArray array];
-    _baseline = nil; _cpr = NO; _apneaSince = 0; _breaths = [NSMutableArray array];
-    _chainActive = NO; _chainSteps = nil; _chainName = nil; _chainIndex = 0;
-    _oxiOn = NO; _oxiPower = NO; _oxiConnAt = 0; _oxiMutedUntil = 0;
-    if (!_oxiLimits) { _oxiLimits = [[SimulationState defaultOximeterLimits] mutableCopy]; _oxiVolume = 70; }
-    _tempOn = NO; _padsOn = NO; _spo2LowPerf = NO; _motion = 0; _motionUntil = 0; _touchUntil = 0; _nibpMotionHit = NO; _spo2Stage = 3; _spo2ConnAt = 0;
-    _tempT = 368; _crtT = 20;
-    _dMode = SLDefibOff; _dEnergy = 150; _dChargedEnergy = 0; _dCharge = SLChargeNone;
-    _dSync = NO; _dSyncPending = NO; _aedPhase = SLAedPads; _aedAdvised = NO; _aedMotion = NO;
-    _dNote = nil; _dVoice = nil; _dPromptSeq = 0;
-    _dShocks = 0; _dLastEnergy = 0; _dLastShock = 0; _dSession = 0; _dLastSync = NO;
-    _pRate = 70; _pOut = 0; _pDemand = YES; _pRun = NO; _pPaused = NO;
-    _dEvents = [NSMutableArray array];
-    _dEpisode = nil; _dEff = 0; _cvEff = 0;
-    _dDecision = NO; _dDecisionFrom = nil; _dDecisionShock = 0; _dDecisionEnergy = 0; _dDecisionSync = NO;
+// Accensione: ANDROID (guasti 22/11): con la batteria simulata esaurita (battery_dead) il dispositivo non si accende
+- (BOOL)devicePowered { @synchronized(self) { return _devicePoweredV; } }
+- (void)setDevicePowered:(BOOL)v {
+    @synchronized(self) {
+        if (v && powerBlocked) return;
+        if (!v) _powerByV = @"partecipanti";
+        _devicePoweredV = v;
+    }
+}
+- (NSString *)powerBy { @synchronized(self) { return _powerByV; } }
+- (void)setPowerBy:(NSString *)powerBy { @synchronized(self) { _powerByV = [powerBy copy] ?: @"partecipanti"; } }
+- (NSTimeInterval)muteDuration { @synchronized(self) { return _muteDurationV; } }
+// ANDROID (21/11): mai 0 o NaN
+- (void)setMuteDuration:(NSTimeInterval)v { @synchronized(self) { _muteDurationV = (isfinite(v) && v > 0) ? v : 20.0; } }
+
+/** ANDROID (avvio scenario 22/11): lo scenario è stato avviato (NO = PRONTO) */
+- (BOOL)isScenarioStarted { @synchronized(self) { return scenStarted; } }
+- (NSInteger)scenarioStartSeq { @synchronized(self) { return scenStartSeq; } }
+- (void)bumpScenarioStartSeq { scenStartSeq++; }
+- (NSInteger)tabletVolumePercent { @synchronized(self) { return tabletVolume; } }
+
+/** ANDROID (ora 22/11): ora sincronizzata (ms epoch) per tutti gli orari scritti: registro, eventi, NIBP, fine scenario */
+- (int64_t)wallNowMs { return [SFWallClock systemMs] + (wallSynced ? wallOffsetMs : 0); }
+
+#pragma mark - Companion (metodi di classe)
+
++ (NSArray<NSNumber *> *)nibpIntervals { return @[@0, @1, @2, @3, @5, @10, @15, @30, @60]; }   // minuti
+
+// Layout con il nome mostrato nei menu (monitor e controller): i controller leggono questo elenco dallo stato.
+// ANDROID (categorie dei layout 22/11): il catalogo (con categoria «Default» / «Personalizzati» e tipo) sta in
+// SFLayoutCatalog; i layout personalizzati sono vuoti nella build pubblica (SF_PUBLIC).
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)layoutCatalog { return SFLayoutCatalogAll(); }
++ (NSArray<NSString *> *)supportedLayouts {
+    static NSArray *ids; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableArray *a = [NSMutableArray new];
+        for (NSDictionary *e in [SimulationState layoutCatalog]) [a addObject:e[@"id"]];
+        ids = [a copy];
+    });
+    return ids;
 }
 
-#pragma mark Parametri e rampe (chiamare con @synchronized già acquisito)
+// Energie selezionabili (bifasico; 300/360 J come i defibrillatori da emergenza)
++ (NSArray<NSNumber *> *)defibEnergies {
+    // unione delle energie dei layout + scale di alcuni dispositivi (125, 175, 225, 250, 275, 325, 75)
+    return @[@1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @15, @20, @30, @50, @70, @75, @85, @100, @120, @125, @150, @170, @175,
+             @200, @225, @250, @275, @300, @325, @360];
+}
+
+// Limiti predefiniti (adulto) + ANDROID (IN-09) limiti nuovi
++ (NSDictionary<NSString *, NSNumber *> *)defaultAlarmLimits {
+    NSMutableDictionary *d = [@{ @"hr_low": @50, @"hr_high": @120, @"spo2_low": @90, @"rr_low": @8, @"rr_high": @30,
+                                 @"etco2_low": @25, @"etco2_high": @50, @"sys_low": @90, @"sys_high": @180 } mutableCopy];
+    [d addEntriesFromDictionary:SLExtraLimitDefaults()];
+    return d;
+}
+
++ (NSDictionary<NSString *, NSNumber *> *)defaultOximeterLimits {
+    return @{ @"spo2_low": @85, @"spo2_high": @100, @"pr_low": @30, @"pr_high": @170 };   // limiti di serie tipici di un saturimetro palmare
+}
+
++ (NSArray<NSString *> *)supportedRhythms {
+    return @[SLRhythmSinus, SLRhythmSinusTachycardia, SLRhythmSinusBradycardia,
+             SLRhythmAtrialFibrillation, SLRhythmVentricularTachyPulse, SLRhythmVentricularTachy, SLRhythmVentricularFib,
+             SLRhythmAsystole, SLRhythmPEA,
+             SLRhythmSVT, SLRhythmAtrialFlutter, SLRhythmTorsades];          // 05/12: in fondo (l'ordine di prima non cambia)
+}
+
++ (NSArray<NSString *> *)supportedSensors {
+    return @[SLSensorECG, SLSensorSpO2, SLSensorNIBP, SLSensorEtCO2, SLSensorART, SLSensorTemp, SLSensorPads, SLSensorOxi,
+             SLSensorCVP, SLSensorTemp2];                                  // ANDROID (IN-13)
+}
+
++ (BOOL)rhythmHasPulse:(NSString *)r {
+    // VT trattata come senza polso (scenario ACLS); PEA = attività elettrica senza polso.
+    return !([r isEqualToString:SLRhythmVentricularFib] || [r isEqualToString:SLRhythmVentricularTachy] ||
+             [r isEqualToString:SLRhythmAsystole] || [r isEqualToString:SLRhythmPEA] ||
+             [r isEqualToString:SLRhythmTorsades]);   // 05/12: torsione sostenuta = nessun polso valido
+}
+static inline BOOL rhythmHasPulse(NSString *r) { return [SimulationState rhythmHasPulse:r]; }
+
+#pragma mark - Reset
+
+- (void)resetValues {
+    rhythm = SLRhythmSinus;
+    hr = 82; spo2 = 98; rr = 16; etco2 = 35; sys = 120; dia = 80;
+    spo2Valid = YES; muted = NO; running = YES; qrsBeep = YES; volume = 70;
+    pausedAt = 0.0;                          // ANDROID (analisi 21/11, 1.1): il reset riparte sempre in corsa
+    scenEnded = NO;                          // ANDROID (fine scenario 22/11)
+    // ANDROID (avvio scenario 22/11): il reset riporta a PRONTO: timer a 00:00 e FERMO finché non arriva start_scenario
+    scenStarted = NO;
+    scenAccum = 0.0; scenSince = 0.0;        // il timer di scenario riparte da zero
+    // Avvio (e reset): paziente appena arrivato, NESSUN sensore collegato; si collegano uno alla volta
+    ecgOn = NO; spo2On = NO; nibpOn = NO; etco2On = NO; artOn = NO;
+    sites = [NSMutableDictionary new];
+    mutedUntil = 0.0;
+    nibpStatus = SLNibpIdle; nibpError = nil; nibpStartedAt = 0.0;
+    nibpLastSys = -1; nibpLastDia = -1; nibpMeasuredAt = nil;
+    ramps = [NSMutableDictionary new];
+    scheduled = [NSMutableArray new];
+    baseline = nil; cpr = NO; apneaSince = 0.0; breaths = [NSMutableArray new]; breathVals = [NSMutableArray new];
+    co2Flow = 0.0; co2Auto = 0.0; co2Manual = NO; co2LastAt = 0.0; cprWork = 0.0; epiAt = 0.0;   // ANDROID (EtCO2 RCP 22/11)
+    [self drugsReset];   // 05/12 farmaci
+    co2CprSeen = NO; co2AutoNext = 0.0; co2AutoSecond = NO; co2RunSince = 0.0;              // ANDROID (EtCO2 visibile 24/11)
+    artBase = 0.0; cprRecoilQ = 0; cprHandsQ = 0; cprRateCpm = 110; cprRateShow = NO;                          // ANDROID (RCP dettagliata 22/11)
+    chainActive = NO; chainSteps = nil; chainName = nil; chainIndex = 0;
+    // ANDROID (transizioni ritmo 22/11) e (ampiezza FV 22/11)
+    onset = nil; onsetDeferred = nil; onsetPre = nil; onsetBaselineSet = NO; onsetSeq = 0; onsetLast = nil; pendingVfAmp = nil;
+    flutterCond = @"2:1"; [self adenosineReset];                                            // 05/12 aritmie nuove
+    vfAmp = SLVfCoarseMv; vfFreq = 1.15; vfManual = -1.0; vfLastAt = 0.0; vfShownAmp = vfAmp; vfShownFreq = vfFreq;
+    ecgMorph = [[SLEcgMorph alloc] initWithInterpretation:ecgMorph.interpretation]; atrialHr = 80; ecg12Last = nil; ecg12Count = 0;   // ANDROID (12 derivazioni 22/11)
+    oxiOn = NO; oxiPower = NO; oxiConnAt = 0.0; oxiMutedUntil = 0.0;
+    // oxiLimits e oxiVolume (70): impostati una sola volta alla creazione, non si azzerano con il reset
+    tempOn = NO; padsOn = NO; spo2LowPerf = NO; motion = 0; motionUntil = 0.0; touchUntil = 0.0; nibpMotionHit = NO; spo2Stage = 3; spo2ConnAt = 0.0;
+    tempT = 368; crtT = 20;
+    dMode = SLDefibOff; dEnergy = SLManualDefaultEnergyFor(layout); dChargedEnergy = 0; dCharge = SLChargeNone;   // ANDROID (AE-07)
+    // ANDROID (analisi 21/11, 1.7): il reset riporta l'energia del DAE al valore di serie del layout attivo
+    // (dCfg è vuota solo durante la costruzione, quando vale già la configurazione di serie)
+    if (dCfg.count > 0) { NSMutableDictionary *c = [dCfg mutableCopy]; c[@"aed_energy_j"] = @(SLAedDefaultEnergy(layout)); dCfg = c; }
+    dSync = NO; dSyncPending = NO; aedPhase = SLAedPads; aedAdvised = NO; aedMotion = NO; padsPoor = NO; cprRateQ = 0; cprDepthQ = 0; cprFbAt = 0.0; cprFbBad = NO;
+    dNote = nil; dVoice = nil; dPromptSeq = 0;
+    dShocks = 0; dLastEnergy = 0; dLastShock = 0.0; dSession = 0.0; dLastSync = NO;
+    pRate = 70; pOut = 0; pDemand = YES; pRun = NO; pPaused = NO;
+    dEvents = [NSMutableArray new];
+    dEpisode = nil; dEff = 0; cvEff = 0;
+    dDecision = NO; dDecisionFrom = nil; dDecisionShock = 0; dDecisionEnergy = 0; dDecisionSync = NO;
+    // ANDROID (funzioni 21/11)
+    padsCable = YES; padsPed = NO; aedChild = NO;
+    aedAwait = NO; aedAwaitSaidAt = 0.0; aedMotionSince = 0.0; aedMotionOverride = NO; aedGraceUntil = 0.0; noShockAt = 0.0; dDecisionAt = 0.0; cprWorkAt = 0.0; laterSay = nil; laterSayAt = 0.0; seqIdx = 0;
+    vehicle = NO; techAlarms = [NSMutableOrderedSet new]; everOn = [NSMutableOrderedSet new];
+    hemoPulse = nil; capPre = nil; capTarget = nil; spo2AcqLen = 0.0;     // ANDROID (EM-07, CC-05)
+    mapS = -1.0; mapLowSince = 0.0; spo2Weak = NO; co2Excess = 0.0; apCo2 = -1.0;   // ANDROID (perfusione, AE-14, EM-02)
+    // ANDROID (guasti 22/11): di serie nessun malfunzionamento
+    faults = [NSMutableOrderedSet new]; faultBeepOn = YES; battShocks = -1; battOnS = 0.0; battLastAt = 0.0;
+    battReplacedSay = NO; faultSelfTestUntil = 0.0; faultSaidAt = 0.0; powerBlocked = NO;
+    cmLastAt = 0.0; cmArrest = 0.0; cmCpr = 0.0; cprStoppedAt = 0.0; cmShocks = [NSMutableArray new]; cmPending = nil; cmShockAt = 0.0;
+    autoText = nil; autoUntil = 0.0; autoUndo = nil; autoUndoDecision = nil;
+    // ANDROID (funzioni mancanti 22/11): paziente e distrattori nuovi di serie (impostazioni della regia — zero obbligatorio,
+    // ritardi, tecnici risolvibili, limiti — restano)
+    artDampK = 0; artLevel = 0; artOcclK = NO; artZeroed = YES; cvpZeroed = YES; artZeroUntil = 0.0; artZeroedMs = 0; artFlushC = 0.0;
+    cvpOn = NO; cvpV = 6; cvpWaveK = @"normal"; temp2On = NO; temp2T = 372;
+    ventModeK = @"spontaneous"; ventRateV = 12; ventTidalV = 450; ventDisc = NO; ventStart = 0.0; ventNext = 0.0; ventPreArrest = 0;
+    airwayAdv = NO; ppvSet = -1.0;
+    ecgElOff = nil; ecgNoiseK = 0; limbRev = NO;
+    lastRespAt = 0.0; techSince = [NSMutableDictionary new]; labs = [NSMutableDictionary new]; aedNoCprSaidAt = 0.0; padsMarginal = NO;
+    [alarmGate clear]; [trend clear];
+}
+
+#pragma mark - Tempo clinico
+
+// ANDROID (analisi 21/11, 1.1): tempo clinico. In corsa è il clock; in pausa resta fermo all'inizio della pausa.
+- (double)simNow { return (!running && pausedAt > 0) ? pausedAt : _clock(); }
+// durata della pausa in corso (0 in corsa)
+- (double)pauseLag { return (!running && pausedAt > 0) ? MAX(0.0, _clock() - pausedAt) : 0.0; }
+
+// ANDROID (analisi 21/11, 1.1): ripresa dopo una pausa lunga `d` secondi: tutti i riferimenti temporali si spostano di d
+- (void)shiftClinicalTimes:(double)d {
+    if (d <= 0) return;
+    for (NSString *k in ramps.allKeys) { SLRamp *r = ramps[k]; ramps[k] = [SLRamp from:r.from to:r.to start:r.start + d dur:r.dur]; }
+    NSMutableArray *sc = [NSMutableArray arrayWithCapacity:scheduled.count];
+    for (SLScheduled *s in scheduled) [sc addObject:[SLScheduled at:s.at + d key:s.key to:s.to dur:s.dur]];
+    scheduled = sc;
+    if (chainActive) chainPhaseStart += d;
+    if (onset != nil) onsetStart += d;                   // ANDROID (transizioni ritmo 22/11): il preludio si ferma
+    if (vfLastAt > 0) vfLastAt += d;                     // ANDROID (ampiezza FV 22/11)
+    aedPhaseStart += d; dChargeStart += d; dReadyAt += d; dSyncSince += d;
+    if (dNoteAt > 0) dNoteAt += d;
+    if (aedMotionSaidAt > 0) aedMotionSaidAt += d;
+    if (aedGraceUntil > 0) aedGraceUntil += d;
+    if (dDecisionAt > 0) dDecisionAt += d;
+    if (noShockAt > 0) noShockAt += d;
+    if (laterSayAt > 0) laterSayAt += d;
+    if (cprWorkAt > 0) cprWorkAt += d;
+    if (padsPoorSaidAt > 0) padsPoorSaidAt += d;
+    if (cprFbAt > 0) cprFbAt += d;
+    if (nibpStatus == SLNibpMeasuring) nibpStartedAt += d;
+    if (nibpNext > 0) nibpNext += d;
+    if (apneaSince > 0) apneaSince += d;
+    if (spo2ConnAt > 0) spo2ConnAt += d;
+    if (motionUntil > 0) motionUntil += d;
+    NSMutableArray *b = [NSMutableArray arrayWithCapacity:breaths.count];
+    for (NSNumber *x in breaths) [b addObject:@(x.doubleValue + d)];
+    breaths = b;
+    if (co2LastAt > 0) co2LastAt += d;
+    if (epiAt > 0) epiAt += d;                           // ANDROID (EtCO2 RCP 22/11)
+    [self drugsShift:d];                                 // 05/12 farmaci
+    // ANDROID (funzioni 21/11)
+    if (aedAwaitSaidAt > 0) aedAwaitSaidAt += d;
+    if (aedMotionSince > 0) aedMotionSince += d;
+    if (cmLastAt > 0) cmLastAt += d;
+    if (cprStoppedAt > 0) cprStoppedAt += d;
+    if (cmShockAt > 0) cmShockAt += d;
+}
+
+#pragma mark - Parametri e rampe (chiamare con @synchronized già acquisito)
 
 - (NSInteger)param:(NSString *)k {
-    if ([k isEqualToString:@"heart_rate_bpm"]) return _hr;
-    if ([k isEqualToString:@"spo2_percent"]) return _spo2;
-    if ([k isEqualToString:@"respiratory_rate_rpm"]) return _rr;
-    if ([k isEqualToString:@"etco2_mmhg"]) return _etco2;
-    if ([k isEqualToString:@"systolic_mmhg"]) return _sys;
-    if ([k isEqualToString:@"diastolic_mmhg"]) return _dia;
+    if ([k isEqualToString:@"heart_rate_bpm"]) return hr;
+    if ([k isEqualToString:@"spo2_percent"]) return spo2;
+    if ([k isEqualToString:@"respiratory_rate_rpm"]) return rr;
+    if ([k isEqualToString:@"etco2_mmhg"]) return etco2;
+    if ([k isEqualToString:@"systolic_mmhg"]) return sys;
+    if ([k isEqualToString:@"diastolic_mmhg"]) return dia;
+    if ([k isEqualToString:@"cvp_mmhg"]) return cvpV;                     // ANDROID (IN-13)
     return 0;
 }
 
 - (void)setParam:(NSString *)k value:(NSInteger)v {
-    if ([k isEqualToString:@"heart_rate_bpm"]) _hr = v;
-    else if ([k isEqualToString:@"spo2_percent"]) _spo2 = v;
-    else if ([k isEqualToString:@"respiratory_rate_rpm"]) _rr = v;
-    else if ([k isEqualToString:@"etco2_mmhg"]) _etco2 = v;
-    else if ([k isEqualToString:@"systolic_mmhg"]) _sys = v;
-    else if ([k isEqualToString:@"diastolic_mmhg"]) _dia = v;
+    if ([k isEqualToString:@"heart_rate_bpm"]) hr = v;
+    else if ([k isEqualToString:@"spo2_percent"]) spo2 = v;
+    else if ([k isEqualToString:@"respiratory_rate_rpm"]) rr = v;
+    else if ([k isEqualToString:@"etco2_mmhg"]) etco2 = v;
+    else if ([k isEqualToString:@"systolic_mmhg"]) sys = v;
+    else if ([k isEqualToString:@"diastolic_mmhg"]) dia = v;
+    else if ([k isEqualToString:@"cvp_mmhg"]) cvpV = v;                   // ANDROID (IN-13)
 }
 
 - (void)rampParam:(NSString *)k to:(NSInteger)to duration:(double)dur {
-    if (dur <= 0) { [_ramps removeObjectForKey:k]; [self setParam:k value:to]; return; }
+    if (dur <= 0) { [ramps removeObjectForKey:k]; [self setParam:k value:to]; return; }
     // inizio della rampa: istante programmato (catene) oppure adesso
-    NSTimeInterval start = _rampStartOverride > 0 ? _rampStartOverride : self.clock();
-    _ramps[k] = @{ @"from": @([self param:k]), @"to": @(to), @"start": @(start), @"dur": @(dur) };
+    double start = rampStartOverride > 0 ? rampStartOverride : [self simNow];
+    ramps[k] = [SLRamp from:[self param:k] to:to start:start dur:dur];
+}
+
+static NSDictionary *SLVitals(NSInteger s, NSInteger r, NSInteger e, NSInteger sy, NSInteger di) {
+    return @{ @"spo2_percent": @(s), @"respiratory_rate_rpm": @(r), @"etco2_mmhg": @(e), @"systolic_mmhg": @(sy), @"diastolic_mmhg": @(di) };
 }
 
 // Cambio ritmo con preset di FC e reazioni fisiologiche automatiche (arresto / ROSC)
-- (void)applyRhythm:(NSString *)rhythm {
-    BOOL wasPulse = [SimulationState rhythmHasPulse:_rhythm];
-    _rhythm = [rhythm copy];
-    BOOL nowPulse = [SimulationState rhythmHasPulse:_rhythm];
-    if ([_rhythm isEqualToString:SLRhythmSinusTachycardia] && _hr <= 100) _hr = 130;
-    if ([_rhythm isEqualToString:SLRhythmSinusBradycardia] && _hr >= 60) _hr = 45;
-    if ([_rhythm isEqualToString:SLRhythmSinus] && (_hr < 60 || _hr > 100)) _hr = 80;
-    if ([_rhythm isEqualToString:SLRhythmVentricularTachy] && _hr < 120) _hr = 180;
-    if ([_rhythm isEqualToString:SLRhythmVentricularTachyPulse] && _hr < 120) _hr = 170;
-    if ([_rhythm isEqualToString:SLRhythmAtrialFibrillation] && _hr < 60) _hr = 110;
-    if ([_rhythm isEqualToString:SLRhythmPEA] && (_hr < 20 || _hr > 150)) _hr = 60;
-    if (!_autoPhysio) return;
+- (void)applyRhythm:(NSString *)r {
+    // ANDROID (ampiezza FV 22/11): la FV appena insorta è grossolana e rapida; il valore dell'istruttore vale finché non cambia il ritmo
+    if (![r isEqualToString:rhythm]) {
+        vfManual = -1.0;
+        if ([r isEqualToString:SLRhythmVentricularFib]) { vfAmp = SLVfCoarseMv; vfFreq = 1.15; vfLastAt = [self simNow]; }
+    }
+    // ANDROID (difetti clinici 22/11, EM-07): stato EMODINAMICO già applicato
+    BOOL wasPulse = hemoPulse ? hemoPulse.boolValue : rhythmHasPulse(rhythm);
+    // ANDROID (difetti clinici 22/11, EF-03): PEA STRETTA quando nasce da un ritmo sinusale/FA rapido; LARGA e lenta negli altri casi
+    if ([r isEqualToString:SLRhythmPEA] && ![rhythm isEqualToString:SLRhythmPEA])
+        peaNarrow = ([SFRhythmOnset isSinusFamily:rhythm] && (hr >= 100 || [rhythm isEqualToString:SLRhythmSinusTachycardia]));
+    rhythm = r;
+    // ANDROID (12 derivazioni 22/11): con un blocco AV la FC tipica del ritmo sinusale è quella degli ATRI
+    if ([SFRhythmOnset isSinusFamily:rhythm] && ([SFEcgMorphology avRatio:ecgMorph.avBlock] > 0 || [ecgMorph.avBlock isEqualToString:@"third"])) {
+        NSInteger a = [self atrialRateNow];
+        if ([rhythm isEqualToString:SLRhythmSinusTachycardia] && a <= 100) a = 130;
+        if ([rhythm isEqualToString:SLRhythmSinusBradycardia] && a >= 60) a = 45;
+        if ([rhythm isEqualToString:SLRhythmSinus] && (a < 60 || a > 100)) a = 80;
+        double k = [SFEcgMorphology avRatio:ecgMorph.avBlock];
+        if (k > 0) hr = MAX(15, SLLround(a / k)); else { atrialHr = a; if (hr < 15 || hr > 60) hr = [self escapeRate]; }
+    } else {
+        if ([rhythm isEqualToString:SLRhythmSinusTachycardia] && hr <= 100) hr = 130;
+        if ([rhythm isEqualToString:SLRhythmSinusBradycardia] && hr >= 60) hr = 45;
+        if ([rhythm isEqualToString:SLRhythmSinus] && (hr < 60 || hr > 100)) hr = 80;
+    }
+    if ([rhythm isEqualToString:SLRhythmVentricularTachy] && hr < 120) hr = 180;
+    if ([rhythm isEqualToString:SLRhythmVentricularTachyPulse] && hr < 120) hr = 170;
+    if ([rhythm isEqualToString:SLRhythmAtrialFibrillation] && hr < 60) hr = 110;
+    if ([rhythm isEqualToString:SLRhythmPEA] && (hr < 20 || hr > 150)) hr = 60;
+    // 05/12 aritmie nuove: TPSV 150-220 (di serie 180); flutter: FC = onde F (~300/min) / conduzione; torsione 200-250
+    if ([rhythm isEqualToString:SLRhythmSVT] && (hr < 150 || hr > 230)) hr = 180;
+    if ([rhythm isEqualToString:SLRhythmAtrialFlutter]) {       // variabile (k = 0): media dei rapporti 2:1-4:1 ≈ 2,9
+        NSInteger k = [self flutterRatioNow]; double a = hr * (k > 0 ? k : 2.9);
+        if (a < 240 || a > 340) hr = SLLround(300.0 / (k > 0 ? k : 2.9));
+    }
+    if ([rhythm isEqualToString:SLRhythmTorsades] && (hr < 180 || hr > 280)) hr = 220;
+    BOOL nowPulse = [self effectivePulse]; hemoPulse = @(nowPulse);
+    [self hemoTransition:wasPulse now:nowPulse];
+}
+
+static NSNumber *SLFirst(NSDictionary *a, NSDictionary *b, NSString *k) { NSNumber *v = a[k]; return v ?: b[k]; }
+
+// ANDROID (difetti clinici 22/11, EM-07): reazioni di arresto / ROSC al cambio del polso EFFETTIVO
+- (void)hemoTransition:(BOOL)wasPulse now:(BOOL)nowPulse {
+    // ANDROID (ART RCP 22/11): inizio dell'arresto: la pressione parte da quella di adesso e crolla; fine: il modello si ferma
+    if (wasPulse && !nowPulse) { artBase = dia > 0 ? (double)dia : kArtMsfp; co2LastAt = [self simNow]; epiAt = 0.0; }   // ANDROID (25/11): la stanchezza è di chi comprime
+    else if (!wasPulse && nowPulse) co2LastAt = 0.0;
+    if (!autoPhysio) return;
+    // ANDROID (EM-07): ROSC senza valori pre-arresto (scenario partito in arresto): valori plausibili post-ROSC
+    NSDictionary *b = baseline ?: ((!wasPulse && nowPulse) ? SLVitals(96, 14, 38, 100, 60) : nil);
+    // ANDROID (CC-06): rosc_params (set_defib_config) = dove va il paziente al ROSC quando la causa è stata rimossa
+    NSDictionary *rp = [self roscParamsCfg];
     if (wasPulse && !nowPulse) {
         // ARRESTO: desaturazione, apnea, crollo EtCO2 (senza RCP)
-        if (!_baseline) _baseline = @{ @"spo2_percent": @(_spo2), @"respiratory_rate_rpm": @(_rr), @"etco2_mmhg": @(_etco2),
-                                       @"systolic_mmhg": @(_sys), @"diastolic_mmhg": @(_dia) };
-        [self rampParam:@"systolic_mmhg" to:45 duration:15];      // crollo della pressione del paziente
-        [self rampParam:@"diastolic_mmhg" to:25 duration:15];
-        if (_cpr) { [self rampParam:@"respiratory_rate_rpm" to:10 duration:5]; [self rampParam:@"etco2_mmhg" to:15 duration:10]; }
-        else { [self rampParam:@"respiratory_rate_rpm" to:0 duration:8]; [self rampParam:@"etco2_mmhg" to:0 duration:25]; }
-        [self rampParam:@"spo2_percent" to:0 duration:40];
-    } else if (!wasPulse && nowPulse && _baseline) {
-        // ROSC: recupero graduale verso i valori pre-arresto
-        [self rampParam:@"respiratory_rate_rpm" to:[_baseline[@"respiratory_rate_rpm"] integerValue] duration:15];
-        // EtCO2: picco da wash-out (CO2 accumulata) nei primi secondi, poi ritorno al valore pre-arresto
-        NSInteger be = [_baseline[@"etco2_mmhg"] integerValue];
-        [self rampParam:@"etco2_mmhg" to:MIN(90, be + 15) duration:6];
-        [_scheduled addObject:@{ @"at": @(self.clock() + 6), @"key": @"etco2_mmhg", @"to": @(be), @"dur": @40 }];
-        _cpr = NO;                                                // al ROSC le compressioni si fermano
-        [self rampParam:@"spo2_percent" to:[_baseline[@"spo2_percent"] integerValue] duration:45];
-        // pressione: riparte bassa (ipotensione post-ROSC) e risale gradualmente in ~2 minuti
-        NSInteger bs = [_baseline[@"systolic_mmhg"] integerValue], bd = [_baseline[@"diastolic_mmhg"] integerValue];
-        if (bs > 0) {
-            _sys = MIN(_sys, MAX(50, bs / 2)); _dia = MIN(_dia, MAX(28, bd / 2)); if (_dia >= _sys) _dia = _sys - 10;
-            [self rampParam:@"systolic_mmhg" to:bs duration:120];
-            [self rampParam:@"diastolic_mmhg" to:bd duration:120];
+        if (baseline == nil) baseline = SLVitals(spo2, rr, etco2, sys, dia);
+        [self rampParam:@"systolic_mmhg" to:45 duration:15.0];      // crollo della pressione del paziente
+        [self rampParam:@"diastolic_mmhg" to:25 duration:15.0];
+        if ([ventModeK isEqualToString:@"ventilator"] && !ventDisc) {
+            // ANDROID (CC-04): il ventilatore continua a insufflare; in RCP 10/min (ERC, via aerea avanzata) se impostato
+            ventPreArrest = ventRateV;
+            if (ventArrestRate > 0 && ventRateV != ventArrestRate) {
+                ventRateV = ventArrestRate;
+                [self stEvent:@"action" text:[NSString stringWithFormat:@"Ventilatore a %ld/min per la RCP (era %ld/min)", (long)ventArrestRate, (long)ventPreArrest] tag:@"vent" by:@"cuore" extra:nil];
+            }
+            [self rampParam:@"respiratory_rate_rpm" to:ventRateV duration:0.0]; ventNext = [self simNow] + 60.0 / ventRateV;
         }
-        _baseline = nil;
+        else if (cpr) [self rampParam:@"respiratory_rate_rpm" to:10 duration:5.0]; else [self rampParam:@"respiratory_rate_rpm" to:0 duration:8.0];
+        // ANDROID (EtCO2 RCP 22/11): l'EtCO2 in arresto la governa il modello (co2Advance)
+        [ramps removeObjectForKey:@"etco2_mmhg"]; [self removeScheduled:@"etco2_mmhg"];
+        co2Flow = 1.0; co2Auto = (double)etco2; co2Manual = NO;
+        co2CprSeen = NO; co2AutoNext = 0.0; co2AutoSecond = NO; co2RunSince = 0.0;   // ANDROID (EtCO2 visibile 24/11)
+        // ANDROID (difetti clinici 22/11, AE-14): arresto ASFITTICO (dopo più di 1 min di apnea con polso)
+        BOOL asph = apCo2 > 0 && apneaSince > 0 && [self simNow] - apneaSince > 60;
+        co2Excess = asph ? MAX(0.0, MAX(apCo2, (double)etco2) - 20.0) : 0.0;
+        [self rampParam:@"spo2_percent" to:0 duration:40.0];
+    } else if (!wasPulse && nowPulse && b != nil) {
+        // ROSC: recupero graduale verso i valori pre-arresto
+        if ([ventModeK isEqualToString:@"ventilator"] && ventPreArrest > 0) { ventRateV = ventPreArrest; ventPreArrest = 0; ventStart = _clock(); }   // ANDROID (CC-04)
+        if ([ventModeK isEqualToString:@"ventilator"] && !ventDisc) [self rampParam:@"respiratory_rate_rpm" to:ventRateV duration:0.0];
+        else { NSNumber *v = SLFirst(rp, b, @"respiratory_rate_rpm"); [self rampParam:@"respiratory_rate_rpm" to:v ? v.integerValue : 16 duration:15.0]; }   // ANDROID (21/11): ripiego, mai 0 per errore
+        // EtCO2: picco da wash-out (CO2 accumulata) nei primi secondi, poi ritorno al valore pre-arresto
+        NSNumber *bev = SLFirst(rp, b, @"etco2_mmhg"); NSInteger be = bev ? bev.integerValue : 35;
+        co2LastAt = 0.0; co2Manual = NO;                         // ANDROID (EtCO2 RCP 22/11): fine del modello d'arresto
+        // ANDROID (24/11, richiesta utente): salita brusca in pochi atti, poi smaltimento lento in ~2-3 min
+        [self rampParam:@"etco2_mmhg" to:MIN(90, be + 15) duration:6.0];
+        [scheduled addObject:[SLScheduled at:[self simNow] + 6 key:@"etco2_mmhg" to:be dur:150.0]];
+        if (cpr) cprStoppedAt = [self simNow];                     // ANDROID (21/11): metriche RCP
+        cpr = NO;                                                  // al ROSC le compressioni si fermano
+        // ANDROID (difetti clinici 22/11, EM-05): al ROSC il saturimetro CERCA il segnale qualche secondo
+        spo2 = MAX(spo2, 75); [self spo2Search:8.0];
+        NSNumber *sv = SLFirst(rp, b, @"spo2_percent");
+        [self rampParam:@"spo2_percent" to:sv ? sv.integerValue : 98 duration:45.0];
+        // pressione: riparte bassa (ipotensione post-ROSC) e risale gradualmente in ~2 minuti
+        NSNumber *bsv = SLFirst(rp, b, @"systolic_mmhg"), *bdv = SLFirst(rp, b, @"diastolic_mmhg");
+        NSInteger bs = bsv ? bsv.integerValue : 0, bd = bdv ? bdv.integerValue : 0;
+        if (bs > 0) {
+            // ANDROID (perfusione 22/11): ipotensione post-ROSC ~metà dei valori di arrivo
+            sys = MAX(55, bs / 2); dia = MAX(32, bd / 2); if (dia >= sys) dia = sys - 10;
+            [self rampParam:@"systolic_mmhg" to:bs duration:120.0];
+            [self rampParam:@"diastolic_mmhg" to:bd duration:120.0];
+        }
+        baseline = nil;
     }
+}
+
+- (void)removeScheduled:(NSString *)key {
+    NSIndexSet *ix = [scheduled indexesOfObjectsPassingTest:^BOOL(SLScheduled *s, NSUInteger i, BOOL *stop) { return [s.key isEqualToString:key]; }];
+    [scheduled removeObjectsAtIndexes:ix];
 }
 
 // Ventilazione alveolare: a parità di produzione di CO2, EtCO2 ~ inversamente proporzionale alla FR
-- (void)coupleEtCO2FromRR:(NSInteger)oldRR to:(NSInteger)newRR duration:(double)dur {
-    if (!_autoPhysio || ![SimulationState rhythmHasPulse:_rhythm] || oldRR <= 0 || newRR <= 0 || oldRR == newRR || _etco2 <= 0) return;
-    NSInteger target = (NSInteger)lround(MAX(15.0, MIN(90.0, (double)_etco2 * oldRR / newRR)));
-    [self rampParam:@"etco2_mmhg" to:target duration:MAX(30, dur)];
+- (void)coupleEtCO2FromRR:(NSInteger)oldRR to:(NSInteger)newRR duration:(double)duration {
+    if (!autoPhysio || !rhythmHasPulse(rhythm) || oldRR <= 0 || newRR <= 0 || oldRR == newRR || etco2 <= 0) return;
+    NSInteger target = SLLround(MAX(15.0, MIN(90.0, (double)etco2 * oldRR / newRR)));
+    // ANDROID (difetti clinici 22/11, AE-13): il nuovo equilibrio arriva in minuti (Farhi & Rahn 1960)
+    [self rampParam:@"etco2_mmhg" to:target duration:MAX(target < etco2 ? 180.0 : 300.0, duration)];
+}
+
+#pragma mark - ANDROID (EtCO2 RCP 22/11) — modello dell'EtCO2 durante l'arresto e la RCP
+// (Fonti e regole: vedi il commento corrispondente in SimulationState.kt, «modello dell'EtCO2 durante l'arresto e la RCP» e
+// «pressione arteriosa cruenta in arresto»: ERC 2021/2025, AHA 2020/2025, Paiva 2018, Sheak 2015, Pokorná 2010, Cantineau 1994,
+// Callaham 1992, Aufderheide 2004, Meaney 2013, Sutton 2018, Zuercher 2010, Yannopoulos 2005, Gutiérrez 2021.)
+- (BOOL)co2ModelOn { return autoPhysio && ![self effectivePulse]; }   // ANDROID (EM-07): polso effettivo (pacing)
+
+// fattore di affaticamento 0..0,20: al massimo (-20%) dopo 2 min di compressioni dello stesso soccorritore
+- (double)cprFatigueFrac { return MIN(0.20, 0.20 * cprWork / kCprFatigueFullS); }
+// ANDROID (25/11, regola dell'utente): chi comprime e non viene cambiato peggiora da solo
+- (NSInteger)dQ { return (cprDepthQ == 0 && cprWork >= kCprFatigueFullS) ? 1 : cprDepthQ; }
+- (NSInteger)rQ { return (cprRecoilQ == 0 && cprWork >= 2 * kCprFatigueFullS) ? 1 : cprRecoilQ; }
+
+// adrenalina 0..1: sale in 1 min, piena fino a 2 min, finita a 5 min
+- (double)epiShape:(double)now {
+    if (epiAt <= 0) return 0.0;
+    double x = now - epiAt;
+    return x < 0 ? 0.0 : x < 60 ? x / 60.0 : x < 120 ? 1.0 : x < 300 ? (300 - x) / 180.0 : 0.0;
+}
+
+// ventilazioni nell'ultimo minuto (insufflazioni segnalate con «Ventila»)
+- (NSInteger)ventPerMin:(double)now { NSInteger n = 0; for (NSNumber *b in breaths) if (now - b.doubleValue < 59.5) n++; return n; }   // ANDROID (24/11)
+
+// ANDROID (RCP dettagliata 22/11): efficacia in funzione della frequenza (continua): piena tra 100 e 120/min
+- (double)rateFactorLo:(double)lo hi:(double)hi min:(double)min {
+    double r = (double)cprRateCpm;
+    double f = r < 100 ? 1.0 - lo * (100 - r) : r > 120 ? 1.0 - hi * (r - 120) : 1.0;
+    return MAX(min, f);
+}
+
+// pressioni prodotte dalle compressioni (mmHg): picco e diastolica di rilasciamento a regime
+- (double)artCprPeak:(double)now {
+    NSInteger q = [self dQ];
+    double qd = q == 1 ? 0.56 : q == 2 ? 1.15 : 1.0;
+    double qr = [self rateFactorLo:0.004 hi:0.0075 min:0.55];
+    double qh = cprHandsQ == 1 ? 0.78 : 1.0;
+    double qc = [self rQ] == 1 ? 0.88 : 1.0;
+    NSInteger nv = [self ventPerMin:now]; double qv = nv > 10 ? MAX(0.82, 1.0 - 0.012 * (nv - 10)) : 1.0;
+    return 80.0 * qd * qr * qh * qc * qv * (1.0 - [self cprFatigueFrac]) * (1.0 + 0.12 * [self epiShape:now]);
+}
+- (double)artCprRelax:(double)now {
+    NSInteger q = [self dQ];
+    double qd = q == 1 ? 0.60 : q == 2 ? 1.04 : 1.0;
+    double qr = [self rateFactorLo:0.0187 hi:0.005 min:0.40];
+    double qh = cprHandsQ == 1 ? 0.82 : 1.0;
+    NSInteger nv = [self ventPerMin:now]; double qv = nv > 10 ? MAX(0.85, 1.0 - 0.01 * (nv - 10)) : 1.0;
+    double r = 28.0 * qd * qr * qh * qv * (1.0 - [self cprFatigueFrac]) * (1.0 + 0.35 * [self epiShape:now]);
+    if ([self rQ] == 1) r += 4.0;                 // appoggio: pressione intratoracica residua
+    return MAX(kArtMsfp + 2, r);
+}
+- (double)artBaseTarget:(double)now { return cpr ? [self artCprRelax:now] : kArtMsfp; }
+- (double)artBaseTau { return cpr ? 4.0 : 2.5; }
+
+// EtCO2 a flusso pieno secondo la qualità della RCP (mmHg)
+- (double)co2AutoTarget:(double)now {
+    NSInteger q = [self dQ];
+    double qd = q == 1 ? 0.55 : q == 2 ? 0.92 : 1.0;
+    double qr = [self rateFactorLo:0.0233 hi:0.009 min:0.30];
+    double qh = cprHandsQ == 1 ? 0.75 : 1.0;
+    double qc = [self rQ] == 1 ? 0.85 : 1.0;
+    double epi = 0.15 * [self epiShape:now];
+    return MAX(3.0, 19.0 * qd * qr * qh * qc * (1.0 - [self cprFatigueFrac] - epi));
+}
+
+// CO2 alveolare di adesso (mmHg) nel modello: quello che una ventilazione porterebbe al sensore
+- (double)co2Level:(double)now {
+    if (!co2Manual) return (co2Auto + co2Excess) * co2Flow;                          // ANDROID (AE-14): + CO2 accumulata
+    if ([co2Display isEqualToString:@"always"]) return (double)etco2;               // ANDROID (EtCO2 visibile 24/11): forzato e fisso
+    return [self co2ManualTarget:now] * co2Flow;
+}
+
+// ANDROID (EtCO2 visibile 24/11, scelta dell'utente): il valore forzato è quello «con il massaggio in corso»
+- (double)co2ManualTarget:(double)now {
+    double q = [self co2AutoTarget:now] / 19.0;
+    double warm = (cpr && co2RunSince > 0) ? MIN(1.0, (now - co2RunSince) / 60.0) : 0.0;
+    BOOL good = [self dQ] == 0 && cprHandsQ == 0 && [self rQ] == 0 && rateCategory(cprRateCpm) == 0;
+    return (double)etco2 * q * (1.0 + (good ? 0.15 : 0.0) * warm);
+}
+
+// Integra il modello d'arresto fino a `now` (soluzione esatta del primo ordine).
+// ANDROID (25/11): la stanchezza conta OGNI secondo di compressioni, con o senza polso
+- (void)fatigueAdvance:(double)now {
+    double dt = cprWorkAt > 0 ? now - cprWorkAt : 0.0;
+    cprWorkAt = now;
+    if (!cpr || dt <= 0) return;
+    double w0 = cprWork; cprWork += dt;
+    if (w0 < kCprFatigueFullS && cprWork >= kCprFatigueFullS)
+        [self defibLog:@"RCP: nessun cambio dell'operatore da 2 minuti, compressioni superficiali per stanchezza" instructor:NO];
+    if (w0 < 2 * kCprFatigueFullS && cprWork >= 2 * kCprFatigueFullS)
+        [self defibLog:@"RCP: nessun cambio dell'operatore da 4 minuti, anche il rilascio è incompleto" instructor:NO];
+}
+- (void)co2Advance:(double)now {
+    [self fatigueAdvance:now];
+    if ([self effectivePulse]) { co2LastAt = 0.0; return; }   // ANDROID (EM-07)
+    if (co2LastAt <= 0) {                                   // modello avviato a metà (ripristino, autoPhysio riattivata)
+        co2LastAt = now; co2Flow = cpr ? 1.0 : 0.0; co2Auto = [self co2AutoTarget:now]; artBase = [self artBaseTarget:now];
+    }
+    double dt = now - co2LastAt;
+    if (dt > 0) {
+        co2LastAt = now;
+        if (cpr) { co2CprSeen = YES; if (co2RunSince <= 0) co2RunSince = now; } else co2RunSince = 0.0;   // ANDROID (EtCO2 visibile 24/11)
+        if (epiAt > 0 && now - epiAt >= 300) epiAt = 0.0;
+        double bt = [self artBaseTarget:now];
+        artBase = bt + (artBase - bt) * exp(-dt / [self artBaseTau]);
+        if (autoPhysio) {
+            // flusso: le compressioni lo portano su in ~20 s (tau 8 s); nella PAUSA cala a ogni insufflazione (vedi insufflate)
+            if (cpr) co2Flow = 1.0 + (co2Flow - 1.0) * exp(-dt / 8.0);
+            double at = [self co2AutoTarget:now];                         // cambio di qualità: si vede in ~20-30 s
+            co2Auto = at + (co2Auto - at) * exp(-dt / 10.0);
+            if (co2Excess > 0) co2Excess *= exp(-dt / (cpr ? 70.0 : 600.0));   // ANDROID (AE-14): lavaggio in 2-3 min di RCP
+        }
+    }
+    if ([self co2ModelOn] && !co2Manual) {
+        NSInteger v = MAX(kEtCO2Min, MIN(kEtCO2Max, SLLround((co2Auto + co2Excess) * co2Flow)));
+        if (v != etco2) { etco2 = v; revision++; }
+    }
+}
+
+/** ANDROID (EtCO2 visibile 24/11): espirazioni che il monitor genera da solo in arresto (vedi co2Display). */
+- (void)co2AutoBreaths:(double)now autoRate:(NSInteger)autoRate {
+    if ([co2Display isEqualToString:@"realistic"] || autoRate > 0 || [self effectivePulse]) { co2AutoNext = 0.0; co2AutoSecond = NO; return; }
+    if (cpr) co2CprSeen = YES;
+    BOOL continuous = [co2Display isEqualToString:@"always"] || ([co2Display isEqualToString:@"auto"] && airwayAdv);
+    if (!co2CprSeen && ![co2Display isEqualToString:@"always"]) { co2AutoNext = 0.0; return; }   // prima della RCP nessuno ventila ancora
+    if (!continuous && !cpr) { co2AutoNext = 0.0; co2AutoSecond = NO; return; }   // 30:2: in pausa niente insufflazioni
+    double cycle = 30.0 * 60.0 / MAX(40, cprRateCpm) + 4.0;                    // 30 compressioni + le 2 insufflazioni
+    if (co2AutoNext <= 0 || co2AutoNext < now - 15) { co2AutoNext = now + (continuous ? 1.0 : cycle - 4.0); co2AutoSecond = NO; }
+    int guard = 0;
+    while (now >= co2AutoNext && guard++ < 20) {
+        double t = co2AutoNext;
+        double last = breaths.count ? breaths.lastObject.doubleValue : 0;
+        BOOL recent = breaths.count > 0 && t - last < 4.0 && t - last > -0.5;
+        if (!recent || co2AutoSecond) { [self insufflate:t]; revision++; }
+        if (continuous) co2AutoNext = t + 6.0;
+        else if (!co2AutoSecond) { co2AutoSecond = YES; co2AutoNext = t + 2.5; }
+        else { co2AutoSecond = NO; co2AutoNext = t - 2.5 + cycle; }
+    }
+}
+
+/** il monitor riferisce il volume di sistema che ha letto dal tablet (in percento) */
+- (void)reportTabletVolume:(NSInteger)percent {
+    @synchronized(self) { NSInteger v = MAX(0, MIN(100, percent)); if (v != tabletVolume) { tabletVolume = v; revision++; } }
+}
+/** ANDROID (EtCO2 RCP 22/11): cambio dell'operatore alle compressioni: finisce l'affaticamento */
+- (void)noteCprRescuerSwap { @synchronized(self) { [self co2Advance:[self simNow]]; cprWork = 0.0; revision++; } }
+/** ANDROID (EtCO2 RCP 22/11): adrenalina registrata: in arresto EtCO2 un po' più bassa e diastolica ART più alta */
+- (void)noteEpinephrine {
+    @synchronized(self) { if (!rhythmHasPulse(rhythm)) { [self co2Advance:[self simNow]]; epiAt = [self simNow]; revision++; } }
 }
 
 // Apnea con polso: dopo ~20 s la SpO2 scende progressivamente (~0,35 %/s); alla ripresa del respiro risale
-- (void)apneaPhysiologyAt:(NSTimeInterval)now {
-    BOOL pulse = [SimulationState rhythmHasPulse:_rhythm];
-    if (_autoPhysio && pulse && _rr == 0 && !_ramps[@"respiratory_rate_rpm"]) {
-        if (_apneaSince == 0) { _apneaSince = now; _spo2PreApnea = _spo2; }
-        double el = now - _apneaSince;
-        if (el > 20 && !_ramps[@"spo2_percent"]) {
-            NSInteger v = MAX(40, _spo2PreApnea - (NSInteger)floor((el - 20) * 0.35));
-            if (v < _spo2) { _spo2 = v; _revision++; }
+- (void)apneaPhysiologyAt:(double)now {
+    BOOL pulse = [self effectivePulse];   // ANDROID (EM-07)
+    if (autoPhysio && pulse && rr == 0 && !ramps[@"respiratory_rate_rpm"]) {
+        if (apneaSince == 0.0) { apneaSince = now; spo2PreApnea = spo2; }
+        // ANDROID (difetti clinici 22/11, AE-11): rampa dell'istruttore = nuovo punto di partenza; ventilazione efficace: non scende
+        if (ramps[@"spo2_percent"] || [self ventPerMin:now] >= 6) { apneaSince = now; spo2PreApnea = spo2; }
+        double el = now - apneaSince;
+        if (el > 20 && !ramps[@"spo2_percent"]) {
+            NSInteger v = MAX(40, spo2PreApnea - (NSInteger)floor((el - 20) * 0.35));
+            if (v < spo2) { spo2 = v; revision++; }
         }
-    } else if (_apneaSince > 0) {
-        if (pulse && _rr > 0 && _autoPhysio && _spo2 < _spo2PreApnea) [self rampParam:@"spo2_percent" to:_spo2PreApnea duration:40];
-        _apneaSince = 0;
+    } else if (apneaSince > 0) {
+        if (pulse && rr > 0 && autoPhysio && spo2 < spo2PreApnea) [self rampParam:@"spo2_percent" to:spo2PreApnea duration:40.0];
+        apneaSince = 0.0;
     }
+}
+
+// ANDROID (funzioni mancanti 22/11): una insufflazione (Ventila dei partecipanti o atto automatico del ventilatore/pallone)
+- (void)insufflate:(double)now {
+    if (breaths.count == 0 || now - breaths.lastObject.doubleValue > 0.8) {    // due tocchi ravvicinati = uno
+        // ANDROID (EtCO2 RCP 22/11): ogni insufflazione porta al sensore la CO2 alveolare di quel momento
+        double v = (double)etco2;
+        if ([self apneaCo2On]) {                                         // ANDROID (EM-02)
+            v = [self apneaCo2Now:now];
+            apCo2 = 40.0 + (apCo2 - 40.0) * exp(-1.0 / 25.0); apVentAt = now;
+        }
+        if ([self co2ModelOn]) {
+            [self co2Advance:now];
+            v = [self co2Level:now];
+            if (!(co2Manual && [co2Display isEqualToString:@"always"])) {   // ANDROID (EtCO2 visibile 24/11): forzato e fisso = esatto
+                NSInteger n = 1; for (NSNumber *b in breaths) if (now - b.doubleValue < 59.5) n++;
+                if (n > 10) v *= MAX(0.45, pow(10.0 / n, 0.6));              // iperventilazione: meno CO2 per atto
+                if (breaths.count && now - breaths.lastObject.doubleValue < 6) v *= 0.92;   // 2a insufflazione del 30:2: un po' meno
+            }
+        }
+        [breaths addObject:@(now)]; [breathVals addObject:@(MAX(0, MIN(kEtCO2Max, SLLround(v))))];
+        if ([self co2ModelOn] && !cpr) co2Flow *= 0.89;                     // ANDROID (24/11): pausa, ogni atto lava l'11 %
+    }
+}
+
+#pragma mark - ANDROID (funzioni mancanti 22/11) — linea arteriosa, PVC, ventilazione, eventi per il registro, trend
+
+/** il ventilatore insuffla da solo (non scollegato) */
+- (BOOL)ventAuto { return [ventModeK isEqualToString:@"ventilator"] && !ventDisc; }
+/** OP-05: ampiezza della variazione respiratoria della pressione col ventilatore (0..0,3) */
+- (double)ppvNow {
+    if (ppvSet >= 0) return ppvSet / 100.0;
+    if (![self effectivePulse] || sys <= 0) return 0.05;
+    double si = (double)hr / MAX(40, sys);
+    return 0.05 + 0.15 * MAX(0.0, MIN(1.0, (si - 0.8) / 0.6));
+}
+- (void)stEvent:(NSString *)kind text:(NSString *)text tag:(NSString *)tag {
+    [self stEvent:kind text:text tag:tag by:([SLCommandSource current] ?: @"partecipanti") extra:nil];
+}
+- (void)stEvent:(NSString *)kind text:(NSString *)text tag:(NSString *)tag by:(NSString *)by extra:(NSDictionary *)extra {
+    [stEvents addObject:[[SLStateEvent alloc] initWithSeq:++stEvSeq kind:kind text:text tag:tag by:by extra:extra]];
+    while (stEvents.count > 300) [stEvents removeObjectAtIndex:0];
+}
+/** voci per il registro prodotte dal cuore dopo il numero seq (SFSessionLog) */
+- (NSArray<SLStateEvent *> *)stateEventsSince:(NSInteger)seq {
+    @synchronized(self) {
+        NSMutableArray *a = [NSMutableArray new];
+        for (SLStateEvent *e in stEvents) if (e.seq > seq) [a addObject:e];
+        return a;
+    }
+}
+- (NSInteger)stateEventSeq { @synchronized(self) { return stEvSeq; } }
+/** IN-14: righe del trend (t = secondi di scenario) da since, una ogni step secondi */
+- (NSArray<NSDictionary *> *)trendSince:(double)since step:(NSInteger)step { return [trend since:since step:step]; }
+- (double)trendIntervalS { return trend.intervalS; }
+
+- (double)ventMinuteAlv:(NSInteger)rate tidal:(NSInteger)tidal { return rate * MAX(50.0, tidal - 150.0); }
+- (void)ventCoupleEtco2:(double)oldVA new:(double)newVA {
+    if (!autoPhysio || ![self effectivePulse] || oldVA <= 0 || newVA <= 0 || fabs(oldVA - newVA) < 1 || etco2 <= 0) return;
+    NSInteger target = SLLround(MAX(15.0, MIN(90.0, (double)etco2 * oldVA / newVA)));
+    [self rampParam:@"etco2_mmhg" to:target duration:target < etco2 ? 180.0 : 300.0];   // AE-13: minuti, come la FR
+}
+- (void)setCvpWave:(id)v {
+    if (!([v isKindOfClass:[NSString class]] && [@[@"normal", @"large_v", @"tamponade"] containsObject:v])) SLFail(@"cvp waveform: normal, large_v or tamponade");
+    cvpWaveK = v;
+}
+- (NSString *)techName:(NSString *)kind {
+    static NSDictionary *m; static dispatch_once_t once;
+    dispatch_once(&once, ^{ m = @{ @"ecg_leads_off": @"Elettrodi ECG ricollegati", @"spo2_probe_off": @"Sonda SpO₂ ricollegata",
+        @"spo2_signal": @"Sonda SpO₂ riposizionata", @"nibp_cuff_error": @"Bracciale NIBP controllato e riposizionato",
+        @"nibp_timeout": @"Bracciale NIBP controllato", @"etco2_occlusion": @"Linea della CO₂ sostituita",
+        @"ecg_electrode": @"Elettrodo ECG riattaccato", @"ecg_noise": @"Elettrodi ECG sostituiti (cute preparata)",
+        @"art_line": @"Linea arteriosa controllata (lavata, rubinetti aperti)", @"low_battery": @"Batteria sostituita" }; });
+    return m[kind] ?: kind;
+}
+/** IN-14: una riga del trend con i numeri come li mostra il monitor (NSNull = «---» o sensore non collegato) */
+- (void)trendSample {
+    if (!scenStarted || !running) return;
+    double t = [self scenTimeNow];
+    if (![trend due:t]) return;
+    SLSnapshot *s = [self snapshot];
+    id (^n)(NSInteger) = ^id(NSInteger v) { return v >= 0 ? (id)@(v) : (id)[NSNull null]; };
+    id nul = [NSNull null];
+    NSMutableDictionary *row = [@{ @"t": @((long long)floor(t)), @"w": @([self wallNowMs] / 1000), @"rhythm": s.rhythm,
+        @"hr": (s.ecgConnected || s.padsConnected) ? n(s.monDisplayedHeartRate >= 0 ? s.monDisplayedHeartRate : -1) : nul,
+        @"spo2": s.spo2Displayable ? (id)@(s.monSpo2) : nul, @"pr": s.spo2Displayable ? (id)@(s.monPulseRate) : nul,
+        @"rr": (s.etco2Connected || s.ecgConnected) ? (id)@(s.monRespRate) : nul,
+        @"etco2": (s.etco2Connected && s.respRate > 0) ? (id)@(s.monEtco2) : nul,
+        @"art_s": (s.artConnected && s.monArtSystolic >= 0 && !s.artNoNumbers) ? (id)@(s.monArtSystolic) : nul,
+        @"art_d": (s.artConnected && s.monArtDiastolic >= 0 && !s.artNoNumbers) ? (id)@(s.monArtDiastolic) : nul,
+        @"art_m": s.artConnected ? n(s.artDisplayedMap) : nul,
+        @"temp": s.tempConnected ? (id)@(s.monTemperatureTenths / 10.0) : nul,
+        @"temp2": s.temp2Connected ? (id)@(s.monTemperature2Tenths / 10.0) : nul,
+        @"cvp": n(s.monCvp), @"ppv": n(s.ppvShown) } mutableCopy];
+    int64_t nAt = nibpMeasuredAt ? (int64_t)([nibpMeasuredAt timeIntervalSince1970] * 1000.0) : -1;
+    if (nibpLastSys >= 0 && nibpLastDia >= 0) {
+        row[@"nibp_s"] = @(nibpLastSys); row[@"nibp_d"] = @(nibpLastDia); row[@"nibp_m"] = @(SLLround((nibpLastSys + 2.0 * nibpLastDia) / 3.0));
+        row[@"nibp_new"] = @((BOOL)(nAt != trendNibpAt));
+    }
+    trendNibpAt = nAt;
+    [trend add:t row:row];
+}
+/** a ogni tick: azzeramento che finisce, ultimo respiro (apnea), insufflazioni automatiche, DAE senza RCP, trend */
+- (void)tickFunzioni:(double)now {
+    double ck = _clock();
+    if (artZeroUntil > 0 && ck >= artZeroUntil) {
+        artZeroUntil = 0.0;
+        if (artOn) artZeroed = YES;
+        if (cvpOn) cvpZeroed = YES;
+        artZeroedMs = [self wallNowMs];
+        [self stEvent:@"monitor" text:[NSString stringWithFormat:@"Pressioni invasive azzerate (ore %@)", SLFormatHMS(artZeroedMs)] tag:@"art_zero" by:zeroBy extra:nil];
+        revision++;
+    }
+    BOOL manual = cpr || rr < 1 || [self co2ModelOn] || [ventModeK isEqualToString:@"bag"];
+    if (!manual) lastRespAt = now;
+    else if (breaths.count) lastRespAt = MAX(lastRespAt, breaths.lastObject.doubleValue);
+    // CC-04: il ventilatore continua a insufflare (arresto, RCP); AE-12: pallone su via aerea avanzata in RCP 10/min
+    NSInteger autoRate = ([self ventAuto] && manual) ? ventRateV : ([ventModeK isEqualToString:@"bag"] && airwayAdv && cpr) ? 10 : 0;
+    if (autoRate > 0) {
+        if (ventNext <= 0 || ventNext < now - 10) ventNext = now;
+        int g = 0;
+        while (now >= ventNext && g++ < 20) { [self insufflate:ventNext]; ventNext += 60.0 / autoRate; revision++; }
+    } else ventNext = 0.0;
+    [self co2AutoBreaths:now autoRate:autoRate];                     // ANDROID (EtCO2 visibile 24/11)
+    if ([self ventAuto] && [self effectivePulse] && rr >= 1 && !ramps[@"respiratory_rate_rpm"]) ventRateV = rr;   // la FR impostata = il ventilatore
+    [self trendSample];
 }
 
 // FC 0 in un ritmo organizzato = asistolia (non una linea piatta artificiale)
 - (void)asystoleIfZeroRate {
-    BOOL organized = !([_rhythm isEqualToString:SLRhythmVentricularFib] || [_rhythm isEqualToString:SLRhythmAsystole]);
-    if (_hr == 0 && organized) [self applyRhythm:SLRhythmAsystole];
+    BOOL organized = !([rhythm isEqualToString:SLRhythmVentricularFib] || [rhythm isEqualToString:SLRhythmAsystole]);
+    if (hr == 0 && organized) [self applyRhythm:SLRhythmAsystole];
 }
 
-// Valida una transizione {params:{...}, duration_s, rhythm?}; se apply, la esegue.
-- (BOOL)transition:(id)value apply:(BOOL)apply error:(NSString **)error {
-    if (![value isKindOfClass:[NSDictionary class]]) { if (error) *error = @"transition: value must be an object"; return NO; }
-    NSDictionary *params = value[@"params"] ?: @{};
-    if (![params isKindOfClass:[NSDictionary class]]) { if (error) *error = @"transition: params must be an object"; return NO; }
+#pragma mark - ANDROID (transizioni ritmo 22/11) — PRELUDIO del cambio di ritmo
+// Regole: vedi SimulationState.kt («PRELUDIO»): "onset" "auto" (di serie) = preludio, "immediate" = di colpo; il ritmo resta
+// quello di partenza finché quello nuovo non arriva; un nuovo comando di ritmo lo interrompe; in pausa si ferma; tra ritmi
+// sinusali con set_rhythm la FC va al valore tipico con una rampa di 12 s.
+- (BOOL)onsetModeOf:(id)v what:(NSString *)what {   // YES = auto
+    if (v == nil || v == [NSNull null]) return YES;
+    if (SLEq(v, @"auto")) return YES;
+    if (SLEq(v, @"immediate")) return NO;
+    SLFail([NSString stringWithFormat:@"%@: onset must be \"auto\" or \"immediate\"", what]);
+}
+
+// Avvia il preludio verso `to` (deferred = transizione da applicare all'arrivo). NO = nessuna insorgenza tipica.
+- (BOOL)startOnset:(NSString *)to deferred:(NSDictionary *)deferred {
+    onsetSeq++;
+    double vfA = [rhythm isEqualToString:SLRhythmVentricularFib] ? [self vfAmpNow:[self simNow]] : vfAmp;
+    SLOnsetPlan *p = [SFRhythmOnset build:onsetSeq from:rhythm to:to hr:hr sys:sys dia:dia vfAmp:vfA auto:autoPhysio
+                                  avBlock:([self avBlockActive] ? ecgMorph.avBlock : @"none") atrial:[self atrialRateNow]];   // ANDROID (12 derivazioni 22/11)
+    if (p == nil) return NO;
+    onset = p; onsetStart = [self simNow]; onsetActIdx = 0; onsetPhaseIdx = 0; onsetDeferred = deferred;
+    onsetPre = @{ @"heart_rate_bpm": @(hr), @"systolic_mmhg": @(sys), @"diastolic_mmhg": @(dia) };
+    onsetBaselineSet = NO;
+    // verso un arresto: i valori pre-arresto (per il ROSC) sono quelli di PRIMA del preludio
+    if (autoPhysio && rhythmHasPulse(rhythm) && !rhythmHasPulse(to) && baseline == nil) {
+        baseline = SLVitals(spo2, rr, etco2, sys, dia);
+        onsetBaselineSet = YES;
+    }
+    [self onsetAdvance:onsetStart];
+    return YES;
+}
+
+// Interrompe il preludio in corso (nuovo comando di ritmo, scarica, ripristino): i parametri mossi tornano indietro
+- (void)cancelOnset {
+    SLOnsetPlan *p = onset; if (!p) return;
+    onset = nil; onsetDeferred = nil; pendingVfAmp = nil;
+    NSDictionary *pre = onsetPre;
+    if (pre) {
+        NSMutableOrderedSet *keys = [NSMutableOrderedSet new];
+        for (NSInteger i = 0; i < onsetActIdx && i < (NSInteger)p.actions.count; i++) [keys addObject:p.actions[i].key];
+        for (NSString *key in keys) {
+            NSNumber *v = pre[key]; if (!v) continue;
+            if (v.integerValue != [self param:key]) [self rampParam:key to:v.integerValue duration:8.0]; else [ramps removeObjectForKey:key];
+        }
+    }
+    if (onsetBaselineSet && rhythmHasPulse(rhythm)) baseline = nil;
+    onsetPre = nil; onsetBaselineSet = NO;
+    revision++;
+}
+
+// Avanza il preludio fino a `now` (azioni sui parametri all'inizio di ogni fase, arrivo del ritmo)
+- (void)onsetAdvance:(double)now {
+    SLOnsetPlan *p = onset; if (!p) return;
+    double off = now - onsetStart;
+    while (onsetActIdx < (NSInteger)p.actions.count && p.actions[onsetActIdx].at <= off) {
+        SLOnsetAction *a = p.actions[onsetActIdx];
+        rampStartOverride = onsetStart + a.at;
+        [self rampParam:a.key to:a.to duration:a.dur];
+        rampStartOverride = 0.0;
+        onsetActIdx++;
+        if (ramps.count) [self advanceRampsAt:now];
+        revision++;
+    }
+    NSInteger k = [p phaseIndexAt:off];
+    if (k != onsetPhaseIdx) { onsetPhaseIdx = k; revision++; }
+    if (off >= p.duration) [self finishOnset:p];
+}
+
+// Il ritmo nuovo arriva: si applica (reazioni di arresto/ROSC) con l'eventuale transizione rimandata
+- (void)finishOnset:(SLOnsetPlan *)p {
+    if (ramps.count) [self advanceRampsAt:onsetStart + p.duration];
+    for (SLOnsetAction *a in p.actions) { SLRamp *r = ramps[a.key]; if (r && r.start + r.dur <= onsetStart + p.duration + 0.01) [ramps removeObjectForKey:a.key]; }
+    onset = nil; onsetPre = nil;
+    NSDictionary *d = onsetDeferred; onsetDeferred = nil;
+    onsetLast = @{ @"id": @(p.id_), @"from": p.from, @"to": p.to, @"text": p.text, @"variant": p.variant };
+    SLRamp *hrRamp0 = ramps[@"heart_rate_bpm"];
+    if (d) [self transition:d apply:YES onsetOk:NO]; else [self applyRhythm:p.to];
+    if (pendingVfAmp && [rhythm isEqualToString:SLRhythmVentricularFib]) vfManual = pendingVfAmp.doubleValue;
+    pendingVfAmp = nil;
+    // ROSC: i primi complessi sono lenti e accelerano verso la FC del ritmo nuovo
+    if (p.roscHrStart > 0 && [rhythm isEqualToString:p.to] && rhythmHasPulse(rhythm)) {
+        SLRamp *r = ramps[@"heart_rate_bpm"];
+        BOOL fresh = r != nil && r != hrRamp0;
+        NSInteger target = fresh ? r.to : hr;
+        double dur = fresh ? MAX(12.0, r.start + r.dur - [self simNow]) : 15.0;
+        if (target > p.roscHrStart) { hr = p.roscHrStart; rampStartOverride = 0.0; [ramps removeObjectForKey:@"heart_rate_bpm"]; [self rampParam:@"heart_rate_bpm" to:target duration:dur]; }
+    }
+    onsetBaselineSet = NO;
+    revision++;
+}
+
+// Comando di ritmo (set_rhythm): con "auto" preludio o rampa di FC fra ritmi sinusali; con "immediate" come prima
+- (void)setRhythmCommand:(NSString *)to auto:(BOOL)autoOnset {
+    [self cancelOnset];
+    if (autoOnset && ![to isEqualToString:rhythm]) {
+        if ([SFRhythmOnset isSinusFamily:rhythm] && [SFRhythmOnset isSinusFamily:to]) {
+            NSInteger hr0 = hr;
+            [self applyRhythm:to];
+            if (hr != hr0 && hr0 > 0) { NSInteger t = hr; hr = hr0; [self rampParam:@"heart_rate_bpm" to:t duration:12.0]; }
+            return;
+        }
+        if ([self startOnset:to deferred:nil]) return;
+    }
+    [self applyRhythm:to];
+}
+
+#pragma mark - ANDROID (ampiezza FV 22/11) — evoluzione dell'ampiezza e della frequenza della FV
+- (void)vfAdvance:(double)now {
+    if (![rhythm isEqualToString:SLRhythmVentricularFib]) { vfLastAt = 0.0; return; }
+    if (vfLastAt <= 0) vfLastAt = now;
+    double dt = now - vfLastAt;
+    if (dt <= 0) return;
+    vfLastAt = now;
+    if (vfManual > 0) return;
+    // obiettivo e costante di tempo: senza RCP si affina (min); RCP buona: si mantiene/migliora; RCP scadente: cala piano
+    BOOL good = cpr && [self dQ] != 1 && cprRateQ == 0 && cprHandsQ == 0;
+    double at, atau, ft, ftau;
+    if (good) { at = 0.85; atau = 120.0; ft = 1.05; ftau = 120.0; }
+    else if (cpr) { at = 0.05; atau = 900.0; ft = 0.9; ftau = 600.0; }
+    else { at = 0.03; atau = 480.0; ft = 0.7; ftau = 480.0; }
+    vfAmp = at + (vfAmp - at) * exp(-dt / atau);
+    vfFreq = ft + (vfFreq - ft) * exp(-dt / ftau);
+}
+// ampiezza adesso (mV): istruttore > preludio > modello (con l'effetto dell'adrenalina)
+- (double)vfAmpNow:(double)now {
+    if (vfManual > 0) return vfManual;
+    SLOnsetPlan *p = onset;
+    if (p && p.vfAmpFrom > 0) return [p vfAmpAt:now - onsetStart];
+    return MAX(SLVfMinMv * 0.6, MIN(SLVfMaxMv, vfAmp * (1.0 + 0.35 * [self epiShape:now])));
+}
+- (double)vfFreqNow:(double)now {
+    SLOnsetPlan *p = onset;
+    if (p && p.vfAmpFrom > 0) return vfFreq * [p vfFreqAt:now - onsetStart];
+    return vfFreq * (1.0 + 0.08 * [self epiShape:now]);
+}
+// valori per il motore: si pubblicano (revision) quando cambiano di almeno il 2% (1% la frequenza)
+- (void)vfPublish:(double)now {
+    if (![rhythm isEqualToString:SLRhythmVentricularFib]) return;
+    double a = [self vfAmpNow:now], f = [self vfFreqNow:now];
+    if (fabs(a - vfShownAmp) > 0.02 * vfShownAmp || fabs(f - vfShownFreq) > 0.01 * vfShownFreq) { vfShownAmp = a; vfShownFreq = f; revision++; }
+}
+// il DAE riconosce la FV solo sopra la soglia di ampiezza
+- (BOOL)vfDetectable { return ![rhythm isEqualToString:SLRhythmVentricularFib] || [self vfAmpNow:[self simNow]] >= SLAedVfMinMv; }
+- (double)parseVfAmplitude:(id)v {   // -1 = auto
+    if (SLEq(v, @"auto")) return -1.0;
+    if (SLEq(v, @"coarse")) return SLVfCoarseMv;
+    if (SLEq(v, @"fine")) return SLVfFineMv;
+    NSNumber *n = SLNum(v);
+    if (n) { double x = n.doubleValue; if (x >= SLVfMinMv && x <= SLVfMaxMv) return round(x * 100) / 100.0; }
+    SLFail(@"vf_amplitude: \"coarse\", \"fine\", \"auto\" or mV 0.05-1.5");
+}
+
+#pragma mark - ANDROID (12 derivazioni 22/11) — morfologia dell'ECG e blocchi AV
+// La morfologia è del PAZIENTE (substrato), separata dal ritmo; i blocchi AV li genera il motore. La FC è sempre quella
+// VENTRICOLARE. (Vedi SimulationState.kt e ECG_12D.md.)
+- (NSInteger)escapeRate { return [ecgMorph.escape isEqualToString:@"junctional"] ? 45 : 35; }
+- (NSInteger)atrialRateNow {
+    double k = [SFEcgMorphology avRatio:ecgMorph.avBlock];
+    if (k > 0) return MIN(200, SLLround(hr * k));
+    if ([ecgMorph.avBlock isEqualToString:@"third"]) return atrialHr;
+    return hr;
+}
+- (BOOL)avBlockActive {
+    NSString *av = ecgMorph.avBlock;
+    if ([av isEqualToString:@"none"]) return NO;
+    if ([SFRhythmOnset isSinusFamily:rhythm]) return YES;
+    if ([rhythm isEqualToString:SLRhythmAtrialFibrillation]) return [av isEqualToString:@"third"];
+    if ([rhythm isEqualToString:SLRhythmAsystole]) return [@[@"mobitz2", @"2to1", @"high_grade", @"third"] containsObject:av];
+    return NO;
+}
+// Nuova morfologia: con un cambio del blocco AV la FC ventricolare diventa coerente subito
+- (void)applyEcgMorph:(SLEcgMorph *)m log:(BOOL)log {
+    SLEcgMorph *old = ecgMorph;
+    if ([old isEqual:m]) return;
+    if (![old.avBlock isEqualToString:m.avBlock] || ([m.avBlock isEqualToString:@"third"] && ![old.escape isEqualToString:m.escape])) {
+        BOOL sinusLike = [SFRhythmOnset isSinusFamily:rhythm] || ([rhythm isEqualToString:SLRhythmAtrialFibrillation] &&
+                         ([m.avBlock isEqualToString:@"third"] || [old.avBlock isEqualToString:@"third"]));
+        NSInteger atrial0 = [self atrialRateNow];                  // frequenza degli atri adesso (con il blocco di prima)
+        ecgMorph = m;
+        if (sinusLike) {
+            [ramps removeObjectForKey:@"heart_rate_bpm"];
+            double k = [SFEcgMorphology avRatio:m.avBlock];
+            if (k > 0) hr = MAX(15, SLLround(atrial0 / k));
+            else if ([m.avBlock isEqualToString:@"third"]) { if (![old.avBlock isEqualToString:@"third"]) atrialHr = MAX(40, MIN(150, atrial0)); hr = [self escapeRate]; }
+            else hr = atrial0;                     // blocco tolto (o 1° grado): i ventricoli seguono di nuovo gli atri
+        } else if ([m.avBlock isEqualToString:@"third"] && ![old.avBlock isEqualToString:@"third"]) atrialHr = 80;
+    }
+    ecgMorph = m;
+    if (log) [self defibLog:[@"ECG: " stringByAppendingString:[SFEcgMorphology describe:m]] instructor:YES];
+    revision++;
+}
+
+#pragma mark - Transizioni e catene
+
+// Valida una transizione {params:{...}, duration_s, rhythm?}; se apply, la esegue (SLFail con il messaggio se non è valida)
+- (void)transition:(id)value apply:(BOOL)apply { [self transition:value apply:apply onsetOk:YES]; }
+- (void)transition:(id)value apply:(BOOL)apply onsetOk:(BOOL)onsetOk {
+    if (![value isKindOfClass:[NSDictionary class]]) SLFail(@"transition: value must be an object");
+    NSDictionary *vd = value;
+    id params = vd[@"params"] ? vd[@"params"] : @{};
+    if (![params isKindOfClass:[NSDictionary class]]) SLFail(@"transition: params must be an object");
     NSInteger dur = 0;
-    if (value[@"duration_s"] && !SLIntValue(value[@"duration_s"], 0, 3600, &dur, @"duration_s", error)) return NO;
-    id rhythm = value[@"rhythm"];
-    if (rhythm && ![rhythm isKindOfClass:[NSNull class]] &&
-        (![rhythm isKindOfClass:[NSString class]] || ![[SimulationState supportedRhythms] containsObject:rhythm])) {
-        if (error) *error = @"transition: unsupported rhythm"; return NO;
+    if (vd[@"duration_s"]) dur = SLIntValue(vd[@"duration_s"], 0, 3600, @"duration_s");
+    id rh = vd[@"rhythm"]; if (rh == [NSNull null]) rh = nil;
+    if (rh != nil && (![rh isKindOfClass:[NSString class]] || ![[SimulationState supportedRhythms] containsObject:rh]))
+        SLFail(@"transition: unsupported rhythm");
+    // ANDROID (12 derivazioni 22/11): "ecg_morphology" facoltativo (stesso valore di set_ecg_morphology), vale all'arrivo
+    SLEcgMorph *morph = nil;
+    if (vd[@"ecg_morphology"]) {
+        NSString *err = nil;
+        id mv = vd[@"ecg_morphology"]; if (mv == [NSNull null]) mv = nil;
+        SLEcgMorph *mm = [SFEcgMorphology parse:mv cur:ecgMorph error:&err];
+        if (err) SLFail([err stringByReplacingOccurrencesOfString:@"set_ecg_morphology" withString:@"transition: ecg_morphology"]);
+        morph = mm;
     }
-    if (params.count == 0 && (!rhythm || [rhythm isKindOfClass:[NSNull class]])) { if (error) *error = @"transition: nothing to change"; return NO; }
+    if ([params count] == 0 && rh == nil && morph == nil) SLFail(@"transition: nothing to change");
     NSDictionary *ranges = SLParamRanges();
-    NSMutableDictionary *targets = [NSMutableDictionary dictionary];
-    for (NSString *k in params) {
+    NSMutableDictionary<NSString *, NSNumber *> *targets = [NSMutableDictionary new];
+    NSMutableArray<NSString *> *order = [NSMutableArray new];   // ordine dei parametri (LinkedHashMap del Kotlin)
+    for (id kk in params) {
+        NSString *k = [kk description];
         NSArray *r = ranges[k];
-        if (!r) { if (error) *error = [NSString stringWithFormat:@"transition: unknown parameter '%@'", k]; return NO; }
-        NSInteger v; if (!SLIntValue(params[k], [r[0] integerValue], [r[1] integerValue], &v, k, error)) return NO;
-        targets[k] = @(v);
+        if (!r) SLFail([NSString stringWithFormat:@"transition: unknown parameter '%@'", k]);
+        targets[k] = @(SLIntValue(params[kk], [r[0] integerValue], [r[1] integerValue], k));
+        [order addObject:k];
     }
-    NSInteger s = targets[@"systolic_mmhg"] ? [targets[@"systolic_mmhg"] integerValue] : _sys;
-    NSInteger d = targets[@"diastolic_mmhg"] ? [targets[@"diastolic_mmhg"] integerValue] : _dia;
-    if (apply && d >= s && s > 0) { if (error) *error = @"transition: diastolic must be lower than systolic"; return NO; }
-    if (!apply) return YES;
-    if ([rhythm isKindOfClass:[NSString class]]) {
-        // tra ritmi sinusali (sinusale / tachicardia / bradicardia) la frequenza cambia gradualmente nel tempo scelto:
-        // il ritmo cambia subito, la FC va verso il valore tipico del nuovo ritmo con una rampa (non a scatto)
+    NSInteger s = targets[@"systolic_mmhg"] ? targets[@"systolic_mmhg"].integerValue : sys;
+    NSInteger d = targets[@"diastolic_mmhg"] ? targets[@"diastolic_mmhg"].integerValue : dia;
+    // ANDROID (audit 26/11, BUG-A6): anche nel salvataggio degli scenari (apply = NO) se la fase ha ENTRAMBI i valori
+    BOOL pair = targets[@"systolic_mmhg"] && targets[@"diastolic_mmhg"];
+    if ((apply || pair) && d >= s && s > 0) SLFail(@"transition: diastolic must be lower than systolic");
+    BOOL autoOnset = [self onsetModeOf:vd[@"onset"] what:@"transition"];   // ANDROID (transizioni ritmo 22/11)
+    if (!apply) return;
+    // ANDROID (transizioni ritmo 22/11): con un ritmo nuovo il preludio parte subito e la transizione intera si applica all'arrivo
+    if ([rh isKindOfClass:[NSString class]] && onsetOk) {
+        [self cancelOnset];
+        BOOL sinusRamp = [SFRhythmOnset isSinusFamily:rhythm] && [SFRhythmOnset isSinusFamily:rh];
+        if (autoOnset && ![rh isEqualToString:rhythm] && !sinusRamp && [self startOnset:rh deferred:[vd copy]]) return;
+    }
+    BOOL pulseBefore = hemoPulse ? hemoPulse.boolValue : rhythmHasPulse(rhythm);   // ANDROID (EtCO2 RCP 22/11; EM-07)
+    if (morph) [self applyEcgMorph:morph log:YES];        // ANDROID (12 derivazioni 22/11): prima del ritmo
+    if ([rh isKindOfClass:[NSString class]]) {
+        // tra ritmi sinusali la frequenza cambia gradualmente nel tempo scelto
         NSArray *gradual = @[SLRhythmSinus, SLRhythmSinusTachycardia, SLRhythmSinusBradycardia];
-        BOOL wasGradual = [gradual containsObject:_rhythm];
-        BOOL ramp = dur > 0 && !targets[@"heart_rate_bpm"] && [gradual containsObject:_rhythm] && [gradual containsObject:rhythm];
-        NSInteger hr0 = _hr;
-        [self applyRhythm:rhythm];
-        if (ramp && _hr != hr0) { NSInteger to = _hr; _hr = hr0; targets[@"heart_rate_bpm"] = @(to); }
-        // ritmo sinusale -> sinusale con una FC di arrivo e una durata: la rampa parte dalla FC di adesso,
-        // non dal valore tipico del nuovo ritmo (prima faceva 96 -> 130 di scatto -> 122)
-        else if (dur > 0 && targets[@"heart_rate_bpm"] && [gradual containsObject:rhythm] && wasGradual && hr0 > 0) _hr = hr0;
+        BOOL wasGradual = [gradual containsObject:rhythm];
+        BOOL ramp = dur > 0 && !targets[@"heart_rate_bpm"] && [gradual containsObject:rhythm] && [gradual containsObject:rh];
+        NSInteger hr0 = hr;
+        [self applyRhythm:rh];
+        if (ramp && hr != hr0) { NSInteger to = hr; hr = hr0; targets[@"heart_rate_bpm"] = @(to); [order addObject:@"heart_rate_bpm"]; }
+        // ritmo sinusale -> sinusale con una FC di arrivo e una durata: la rampa parte dalla FC di adesso
+        else if (dur > 0 && targets[@"heart_rate_bpm"] && [gradual containsObject:rh] && wasGradual && hr0 > 0) hr = hr0;
     }
-    NSInteger oldRR = _rr;
-    for (NSString *k in targets) [self rampParam:k to:[targets[k] integerValue] duration:dur];
-    if (targets[@"respiratory_rate_rpm"] && !targets[@"etco2_mmhg"])
-        [self coupleEtCO2FromRR:oldRR to:[targets[@"respiratory_rate_rpm"] integerValue] duration:dur];
-    return YES;
+    NSInteger oldRR = rr;
+    // ANDROID (EtCO2 RCP 22/11): EtCO2 scelta durante l'arresto = valore dell'istruttore; nella fase che avvia l'arresto si ignora
+    if (targets[@"etco2_mmhg"] && [self co2ModelOn]) {
+        if (pulseBefore) [targets removeObjectForKey:@"etco2_mmhg"];
+        else { [self co2Advance:[self simNow]]; co2Manual = YES; }
+    }
+    // ANDROID (difetti clinici 22/11, EM-06): fase di ROSC con un'EtCO2: il valore della fase vale, con il picco da wash-out
+    if (autoPhysio && !pulseBefore && [self effectivePulse]) {
+        NSNumber *te = targets[@"etco2_mmhg"]; [targets removeObjectForKey:@"etco2_mmhg"];
+        if (te) {
+            [self removeScheduled:@"etco2_mmhg"];
+            [self rampParam:@"etco2_mmhg" to:MIN(90, MAX(te.integerValue, etco2) + 12) duration:6.0];
+            [scheduled addObject:[SLScheduled at:[self simNow] + 6 key:@"etco2_mmhg" to:te.integerValue dur:MAX(30.0, (double)dur)]];
+        }
+    }
+    for (NSString *k in order) { NSNumber *t = targets[k]; if (t) [self rampParam:k to:t.integerValue duration:(double)dur]; }
+    NSNumber *trr = targets[@"respiratory_rate_rpm"];
+    if (trr && !targets[@"etco2_mmhg"]) [self coupleEtCO2FromRR:oldRR to:trr.integerValue duration:(double)dur];
 }
 
-- (void)advanceRampsAt:(NSTimeInterval)now {
+- (void)advanceRampsAt:(double)now {
     BOOL changed = NO;
-    for (NSString *k in [_ramps allKeys]) {
-        NSDictionary *r = _ramps[k];
-        double x = ([r[@"dur"] doubleValue] > 0) ? (now - [r[@"start"] doubleValue]) / [r[@"dur"] doubleValue] : 1;
-        x = MAX(0, MIN(1, x));
-        double from = [r[@"from"] doubleValue], to = [r[@"to"] doubleValue];
-        NSInteger v = lround(from + (to - from) * x);
+    for (NSString *k in ramps.allKeys) {
+        SLRamp *r = ramps[k]; if (!r) continue;
+        double x = r.dur > 0 ? (now - r.start) / r.dur : 1.0;
+        x = MAX(0.0, MIN(1.0, x));
+        double from = (double)r.from, to = (double)r.to;
+        NSInteger v = SLLround(from + (to - from) * x);
         if (v != [self param:k]) { [self setParam:k value:v]; changed = YES; }
-        if (x >= 1) [_ramps removeObjectForKey:k];
+        if (x >= 1) [ramps removeObjectForKey:k];
     }
-    if (_dia >= _sys && _sys > 0) { _dia = MAX(0, _sys - 1); changed = YES; }
-    if (changed) { [self asystoleIfZeroRate]; _revision++; }
+    if (dia >= sys && sys > 0) { dia = MAX(0, sys - 1); changed = YES; }
+    if (changed) { [self asystoleIfZeroRate]; revision++; }
 }
 
-- (void)advanceChainAt:(NSTimeInterval)now {
-    for (int guard = 0; _chainActive && guard < 64; guard++) {
-        if (_chainIndex >= (NSInteger)_chainSteps.count) { _chainActive = NO; _revision++; return; }
-        NSDictionary *st = _chainSteps[_chainIndex];
-        double wait = [st[@"wait_s"] doubleValue], dur = [st[@"duration_s"] doubleValue];
-        if (_chainWaiting) {
-            if (now - _chainPhaseStart < wait) return;
-            _chainPhaseStart = _chainPhaseStart + wait;
-            _rampStartOverride = _chainPhaseStart;
-            [self transition:st apply:YES error:NULL];
-            _rampStartOverride = 0;
-            _chainWaiting = NO; _revision++;
+- (void)advanceChainAt:(double)now {
+    int guard = 0;
+    while (chainActive && guard < 64) {
+        NSArray *steps = chainSteps;
+        if (steps == nil || chainIndex >= (NSInteger)steps.count) { chainActive = NO; revision++; return; }
+        NSDictionary *st = steps[chainIndex];
+        double wait = SLNum(st[@"wait_s"]).doubleValue;
+        double dur = SLNum(st[@"duration_s"]).doubleValue;
+        if (chainWaiting) {
+            if (now - chainPhaseStart < wait) return;
+            chainPhaseStart = chainPhaseStart + wait;
+            rampStartOverride = chainPhaseStart;
+            @try { [self transition:st apply:YES]; }
+            @catch (NSException *e) { if (![e.name isEqualToString:kSLCmdErrorName]) { rampStartOverride = 0.0; @throw; } /* come error:NULL */ }
+            rampStartOverride = 0.0;
+            chainWaiting = NO; revision++;
         } else {
-            if (now - _chainPhaseStart < dur) return;
-            _chainIndex++; _chainWaiting = YES; _chainPhaseStart = _chainPhaseStart + dur; _revision++;
+            if (now - chainPhaseStart < dur) return;
+            chainIndex++; chainWaiting = YES; chainPhaseStart = chainPhaseStart + dur; revision++;
         }
+        guard++;
     }
-}
-
-#pragma mark Defibrillatore (chiamare con @synchronized già acquisito)
-
-static NSString *SLRhythmName(NSString *r) {
-    NSDictionary *n = @{ SLRhythmSinus: @"sinusale", SLRhythmSinusTachycardia: @"tachicardia sinusale",
-                         SLRhythmSinusBradycardia: @"bradicardia sinusale", SLRhythmAtrialFibrillation: @"FA",
-                         SLRhythmVentricularTachyPulse: @"TV con polso", SLRhythmVentricularTachy: @"TV senza polso",
-                         SLRhythmVentricularFib: @"FV", SLRhythmAsystole: @"asistolia", SLRhythmPEA: @"PEA" };
-    return n[r] ?: r;
-}
-
-- (NSInteger)cfg:(NSString *)k { return [_dCfg[k] integerValue]; }
-
-- (void)defibLog:(NSString *)text instructor:(BOOL)instr {
-    NSTimeInterval now = self.clock();
-    static NSDateFormatter *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [NSDateFormatter new]; f.dateFormat = @"HH:mm:ss"; });
-    NSInteger el = _dSession > 0 ? (NSInteger)MAX(0, now - _dSession) : 0;
-    [_dEvents addObject:@{ @"time": [f stringFromDate:[NSDate date]],
-                           @"elapsed": [NSString stringWithFormat:@"%02ld:%02ld", (long)el / 60, (long)el % 60],
-                           @"text": text, @"instructor": @(instr), @"seq": @(++_dEvSeq) }];
-    while (_dEvents.count > 60) [_dEvents removeObjectAtIndex:0];
-}
-
-- (void)defibNote:(NSString *)note { _dNote = [note copy]; _dNoteAt = self.clock(); }
-
-// Messaggio vocale del DAE: nuovo prompt (la UI lo pronuncia quando cambia promptSeq)
-- (void)aedSay:(NSString *)text { _dVoice = [text copy]; _dPromptSeq++; }
-
-- (void)aedPhase:(SLAedPhase)ph say:(NSString *)voice {
-    _aedPhase = ph; _aedPhaseStart = self.clock(); _aedMotion = NO;
-    if (voice) [self aedSay:voice];
-}
-
-- (void)defibDisarm:(NSString *)why {
-    if (_dCharge == SLChargeNone && !_dSyncPending) return;
-    _dCharge = SLChargeNone; _dSyncPending = NO; _dChargedEnergy = 0;
-    if (why) { [self defibNote:why]; [self defibLog:why instructor:NO]; }
-}
-
-- (void)defibStartChargeEnergy:(NSInteger)j {
-    _dCharge = SLChargeCharging; _dChargeStart = self.clock(); _dChargeDur = SLChargeTime(j); _dChargedEnergy = j;
-    _dSyncPending = NO; _dNote = nil;
-}
-
-// Pacing: attivo, cattura elettrica e meccanica (derivati dallo stato corrente)
-- (BOOL)brandRulesA { return NO; }
-- (NSInteger)paceEffRate { return _pPaused ? MAX(1, _pRate / 4) : _pRate; }   // PAUSE: 25% della frequenza
-// alcuni dispositivi: il demand usa gli elettrodi ECG; senza elettrodi passa a stimolazione fissa (ECG LEADS OFF)
-- (BOOL)paceDemandEff { return _pDemand && !([self brandRulesA] && !_ecgOn); }
-
-- (void)pacingActive:(BOOL *)active capture:(BOOL *)capture mechanical:(BOOL *)mech {
-    BOOL on = _dMode == SLDefibPacer && _pRun && _padsOn;
-    NSInteger rate = [self paceEffRate];
-    BOOL organized = !([_rhythm isEqualToString:SLRhythmVentricularFib] || [_rhythm isEqualToString:SLRhythmAsystole]);
-    BOOL inhibited = on && [self paceDemandEff] && organized && _hr >= rate;   // demand: ritmo proprio sufficiente
-    BOOL act = on && !inhibited;
-    BOOL ventricular = [_rhythm isEqualToString:SLRhythmVentricularFib] || [_rhythm isEqualToString:SLRhythmVentricularTachy]
-                    || [_rhythm isEqualToString:SLRhythmVentricularTachyPulse];
-    BOOL cap = act && [_dCfg[@"capture_possible"] boolValue] && _pOut >= [self cfg:@"capture_threshold_ma"] && _pOut > 0
-               && !ventricular && (!organized || rate > _hr);
-    if (active) *active = act;
-    if (capture) *capture = cap;
-    if (mech) *mech = cap && [_dCfg[@"mechanical_capture"] boolValue];   // istruttore: la cattura genera polso o no
-}
-
-- (BOOL)effectivePulse {
-    BOOL cap, mech; [self pacingActive:NULL capture:&cap mechanical:&mech];
-    return cap ? mech : [SimulationState rhythmHasPulse:_rhythm];
-}
-
-- (void)defibConvertTo:(NSString *)rhythm {
-    if (![[SimulationState supportedRhythms] containsObject:rhythm]) return;
-    [self defibLog:[NSString stringWithFormat:@"Ritmo dopo lo shock: %@", SLRhythmName(rhythm)] instructor:YES];
-    [self applyRhythm:rhythm];
-    _dEpisode = _rhythm; _dEff = 0; _cvEff = 0;
-}
-
-// Erogazione dello shock con l'esito configurato dall'istruttore
-- (void)defibDeliverSynced:(BOOL)synced {
-    NSInteger j = _dChargedEnergy;
-    NSTimeInterval now = self.clock();
-    _dShocks++; _dLastShock = now; _dLastEnergy = j; _dLastSync = synced;
-    _dCharge = SLChargeNone; _dSyncPending = NO; _dChargedEnergy = 0;
-    NSString *what = [NSString stringWithFormat:@"Shock %ld: %ld J%@%@", (long)_dShocks, (long)j, synced ? @" SYNC" : @"",
-                      _dMode == SLDefibAED ? @" (DAE)" : @""];
-    [self defibNote:[NSString stringWithFormat:@"SHOCK EROGATO  %ld J%@", (long)j, synced ? @" (SYNC)" : @""]];
-    [self defibLog:what instructor:NO];
-    [self defibLog:[NSString stringWithFormat:@"Ritmo al momento dello shock: %@", SLRhythmName(_rhythm)] instructor:YES];
-
-    if ([_dCfg[@"outcome_mode"] isEqualToString:@"instructor"]) {
-        // il ritmo resta quello pre-shock finché l'istruttore non sceglie l'esito (defib_outcome)
-        _dDecision = YES; _dDecisionFrom = _rhythm; _dDecisionShock = _dShocks; _dDecisionEnergy = j; _dDecisionSync = synced;
-        [self defibLog:@"In attesa della decisione dell'istruttore" instructor:YES];
-    } else {
-    if (![_dEpisode isEqualToString:_rhythm]) { _dEpisode = _rhythm; _dEff = 0; _cvEff = 0; }
-    NSString *r = _rhythm;
-    BOOL defibRhythm = [r isEqualToString:SLRhythmVentricularFib] || [r isEqualToString:SLRhythmVentricularTachy];
-    BOOL cvRhythm = [r isEqualToString:SLRhythmAtrialFibrillation] || [r isEqualToString:SLRhythmVentricularTachyPulse];
-    BOOL sinusLike = [r isEqualToString:SLRhythmSinus] || [r isEqualToString:SLRhythmSinusTachycardia]
-                  || [r isEqualToString:SLRhythmSinusBradycardia];
-    BOOL rOnT = [_dCfg[@"unsync_shock_vf"] boolValue];
-    if (defibRhythm) {
-        if (j >= [self cfg:@"min_energy_j"]) _dEff++;
-        NSInteger n = [self cfg:@"shocks_to_convert"];
-        if (n > 0 && _dEff >= n) [self defibConvertTo:_dCfg[@"post_shock_rhythm"]];
-        else [self defibLog:[NSString stringWithFormat:@"Nessuna conversione (shock efficaci %ld/%ld)", (long)_dEff, (long)n] instructor:YES];
-    } else if (cvRhythm) {
-        if (!synced && rOnT && [r isEqualToString:SLRhythmAtrialFibrillation]) {
-            [self defibLog:@"Shock NON sincronizzato su ritmo con polso: R su T" instructor:YES];
-            [self defibConvertTo:SLRhythmVentricularFib];
-        } else {
-            if (j >= [self cfg:@"cv_min_energy_j"]) _cvEff++;
-            NSInteger n = [self cfg:@"cv_shocks_to_convert"];
-            if (n > 0 && _cvEff >= n) [self defibConvertTo:_dCfg[@"cv_post_rhythm"]];
-            else [self defibLog:[NSString stringWithFormat:@"Cardioversione senza effetto (%ld/%ld)", (long)_cvEff, (long)n] instructor:YES];
-        }
-    } else if (sinusLike && !synced && rOnT) {
-        [self defibLog:@"Shock NON sincronizzato su ritmo con polso: R su T" instructor:YES];
-        [self defibConvertTo:SLRhythmVentricularFib];
-    }
-    }
-    if (synced && ![_dCfg[@"sync_stays_on"] boolValue]) _dSync = NO;   // dopo lo shock torna asincrono (configurabile)
-    if (_dMode == SLDefibAED) {
-        [self aedPhase:SLAedCPR say:@"Shock erogato. Iniziare subito la RCP."];
-    }
-}
-
-// GENERIC ICU: il cassetto vede solo le piastre. alcuni dispositivi: anche gli elettrodi ECG del dispositivo (sync in II, come da manuale)
-- (BOOL)defibEcgAvailable { return _padsOn || (![_layout isEqualToString:@"generic_icu"] && _ecgOn); }
-- (BOOL)brandRulesB { return NO; }
-
-- (void)defibSetMode:(SLDefibMode)m {
-    if (m == _dMode) return;
-    [self defibDisarm:nil];
-    if (_dMode == SLDefibPacer && _pRun) { _pRun = NO; [self defibLog:@"Pacing interrotto (cambio modalità)" instructor:NO]; }
-    SLDefibMode old = _dMode;
-    _dMode = m; _dNote = nil;
-    if (old == SLDefibOff && m != SLDefibOff && _dSession == 0) _dSession = self.clock();
-    NSArray *names = @[@"spento", @"DAE", @"manuale", @"pacer"];
-    [self defibLog:[NSString stringWithFormat:@"Modalità: %@", names[m]] instructor:NO];
-    if (m == SLDefibAED) {
-        _dSync = NO;
-        if (_padsOn) [self aedPhase:SLAedAnalyzing say:@"Analisi del ritmo in corso. Non toccare il paziente."];
-        else [self aedPhase:SLAedPads say:@"Applicare le piastre sul torace nudo del paziente."];
-    }
-    if (m == SLDefibOff) { _dSync = NO; _dVoice = nil; }
-}
-
-- (void)defibPadsChanged {
-    if (_padsOn) {
-        [self defibLog:@"Piastre applicate" instructor:NO];
-        if (_dMode == SLDefibAED && _aedPhase == SLAedPads) {
-            [self aedPhase:SLAedAnalyzing say:@"Analisi del ritmo in corso. Non toccare il paziente."];
-        }
-    } else {
-        [self defibLog:@"Piastre staccate" instructor:NO];
-        [self defibDisarm:nil];
-        if (_pRun) { _pRun = NO; [self defibNote:@"PIASTRE STACCATE: PACING INTERROTTO"]; }
-        if (_dMode == SLDefibAED) [self aedPhase:SLAedPads say:@"Controllare le piastre."];
-    }
-}
-
-- (void)defibTickAt:(NSTimeInterval)now {
-    BOOL changed = NO;
-    if (_dCharge == SLChargeCharging && now - _dChargeStart >= _dChargeDur) {
-        _dCharge = SLChargeReady; _dReadyAt = now; changed = YES;
-        if (_dMode == SLDefibAED) [self aedPhase:SLAedReady say:@"Allontanarsi dal paziente. Premere ora il pulsante di scarica."];
-    }
-    if (_dCharge == SLChargeReady) {
-        double limit = _dMode == SLDefibAED ? kAedReadyTimeout : kManualReadyTimeout;
-        if (now - _dReadyAt >= limit) {
-            [self defibDisarm:@"SCARICA INTERNA: shock non erogato"];
-            if (_dMode == SLDefibAED) [self aedPhase:SLAedCPR say:@"Shock non erogato. Iniziare la RCP."];
-            changed = YES;
-        }
-    }
-    if (_dMode == SLDefibAED) {
-        double el = now - _aedPhaseStart;
-        if (_aedPhase == SLAedAnalyzing) {
-            if (_cpr) {                                    // compressioni durante l'analisi: artefatto da movimento
-                if (!_aedMotion) { [self aedSay:@"Movimento rilevato. Sospendere la RCP."]; _aedMotion = YES; _aedMotionSaidAt = now; changed = YES; }
-                _aedPhaseStart = now;
-            } else if (_motion || _touchUntil > now) {     // paziente che si muove / viene toccato: analisi interrotta
-                if (!_aedMotion) { [self defibLog:@"DAE: analisi interrotta (movimento)" instructor:NO]; }
-                if (!_aedMotion || now - _aedMotionSaidAt >= 6) {                 // il messaggio si ripete finché il movimento continua
-                    [self aedSay:@"Movimento rilevato. Fermare il movimento."]; _aedMotionSaidAt = now; changed = YES;
-                }
-                _aedMotion = YES; _aedPhaseStart = now;   // l'analisi riparte da capo quando il paziente è fermo
-            } else if (_aedMotion) {
-                _aedMotion = NO; _aedPhaseStart = now;
-                [self aedSay:@"Analisi del ritmo in corso. Non toccare il paziente."]; changed = YES;
-            } else if (el >= kAedAnalysisTime) {
-                BOOL shockable = [_rhythm isEqualToString:SLRhythmVentricularFib] || [_rhythm isEqualToString:SLRhythmVentricularTachy]
-                    || ([_rhythm isEqualToString:SLRhythmVentricularTachyPulse] && _hr >= 150);   // il DAE non sente il polso
-                _aedAdvised = shockable;
-                [self defibLog:shockable ? @"DAE: shock consigliato" : @"DAE: shock non consigliato" instructor:NO];
-                if (shockable) {
-                    [self aedPhase:SLAedCharging say:@"Shock consigliato. Carica in corso. Allontanarsi dal paziente."];
-                    [self defibStartChargeEnergy:[self cfg:@"aed_energy_j"]];
-                } else {
-                    [self aedPhase:SLAedCPR say:@"Shock non consigliato. Iniziare subito la RCP."];
-                }
-                changed = YES;
-            }
-        } else if (_aedPhase == SLAedCPR && el >= [self cfg:@"aed_cpr_s"]) {
-            [self aedPhase:SLAedAnalyzing say:@"Sospendere la RCP. Analisi del ritmo in corso. Non toccare il paziente."];
-            changed = YES;
-        }
-    }
-    if (_dNote && now - _dNoteAt > 5) { _dNote = nil; changed = YES; }
-    // alcuni dispositivi: elettrodi ECG staccati durante il pacing demand -> pacing arrestato
-    if ([self brandRulesB] && _dMode == SLDefibPacer && _pRun && _pDemand && !_ecgOn) {
-        _pRun = NO; _pPaused = NO;
-        [self defibNote:@"PACING ARRESTATO: DERIVAZIONI ECG SCOLLEGATE"];
-        [self defibLog:@"Pacing arrestato: derivazioni ECG scollegate" instructor:NO];
-        changed = YES;
-    }
-    if (changed) _revision++;
-}
-
-- (void)defibRWaveAt:(NSTimeInterval)t {
-    @synchronized (self) {
-        if (_dSyncPending && _dCharge == SLChargeReady && t >= _dSyncSince) { [self defibDeliverSynced:YES]; _revision++; }
-    }
-}
-
-// Testo del display per la modalità corrente
-- (NSString *)defibMessageAt:(NSTimeInterval)now {
-    if (_dNote) return _dNote;
-    switch (_dMode) {
-        case SLDefibOff: return @"Defibrillatore spento: scegliere DAE, MANUALE o PACER";
-        case SLDefibAED: {
-            switch (_aedPhase) {
-                case SLAedPads: return @"APPLICARE LE PIASTRE";
-                case SLAedAnalyzing: return _aedMotion ? (_cpr ? @"MOVIMENTO RILEVATO — SOSPENDERE LA RCP" : @"MOVIMENTO RILEVATO — FERMARE IL MOVIMENTO") : @"ANALISI IN CORSO — NON TOCCARE IL PAZIENTE";
-                case SLAedCharging: return @"SHOCK CONSIGLIATO — CARICA IN CORSO";
-                case SLAedReady: return @"ALLONTANARSI — PREMERE SHOCK";
-                case SLAedCPR: return @"RCP IN CORSO";
-            }
-            return @"";
-        }
-        case SLDefibManual: {
-            if (!_padsOn) return @"COLLEGARE LE PIASTRE";
-            if (_dSyncPending) return @"SYNC: SHOCK IN ATTESA DELL'ONDA R…";
-            if (_dCharge == SLChargeCharging) return [NSString stringWithFormat:@"CARICA IN CORSO  %ld J", (long)_dChargedEnergy];
-            if (_dCharge == SLChargeReady) return [NSString stringWithFormat:@"%ld J PRONTI — PREMERE SHOCK", (long)_dChargedEnergy];
-            return [NSString stringWithFormat:@"MANUALE%@ — ENERGIA %ld J", _dSync ? @" SYNC" : @"", (long)_dEnergy];
-        }
-        case SLDefibPacer: {
-            if (!_padsOn) return @"COLLEGARE LE PIASTRE";
-            if (!_pRun) return @"PACER PRONTO — premere AVVIA PACING";
-            BOOL act; [self pacingActive:&act capture:NULL mechanical:NULL];
-            if (!act) return [NSString stringWithFormat:@"DEMAND INIBITO: FC propria %ld ≥ %ld ppm — alzare la frequenza o passare a FISSO",
-                              (long)_hr, (long)_pRate];
-            if (_pPaused) return [NSString stringWithFormat:@"PAUSA: STIMOLAZIONE AL 25%% (%ld ppm)", (long)[self paceEffRate]];
-            if (_pDemand && ![self paceDemandEff]) return @"ECG LEADS OFF — STIMOLAZIONE NON-DEMAND";
-            return [NSString stringWithFormat:@"PACING %@ IN CORSO  %ld ppm · %ld mA%@", _pDemand ? @"DEMAND" : @"FISSO", (long)_pRate, (long)_pOut,
-                    _pOut == 0 ? @" — AUMENTARE LA CORRENTE" : @""];
-        }
-    }
-    return @"";
-}
-
-- (SLDefibInfo *)defibInfoAt:(NSTimeInterval)now {
-    SLDefibInfo *d = [SLDefibInfo new];
-    d.mode = _dMode; d.padsConnected = _padsOn;
-    d.energy = _dMode == SLDefibAED ? [self cfg:@"aed_energy_j"] : _dEnergy;
-    d.charge = _dCharge; d.chargedEnergy = _dChargedEnergy;
-    d.chargeProgress = _dCharge == SLChargeCharging ? MIN(1.0, (now - _dChargeStart) / MAX(0.1, _dChargeDur)) : (_dCharge == SLChargeReady ? 1 : 0);
-    d.sync = _dSync; d.syncPending = _dSyncPending; d.syncPendingSince = _dSyncSince;
-    d.aedPhase = _aedPhase; d.aedShockAdvised = _aedAdvised;
-    double len = _aedPhase == SLAedCPR ? [self cfg:@"aed_cpr_s"] : (_aedPhase == SLAedAnalyzing ? kAedAnalysisTime : 0);
-    d.aedRemaining = len > 0 ? (NSInteger)ceil(MAX(0, _aedPhaseStart + len - now)) : 0;
-    d.message = [self defibMessageAt:now];
-    d.voicePrompt = _dVoice; d.promptSeq = _dPromptSeq;
-    d.shockCount = _dShocks; d.lastShockAt = _dLastShock; d.lastShockEnergy = _dLastEnergy; d.lastShockSynced = _dLastSync;
-    d.sessionStart = _dSession;
-    d.paceRate = [self paceEffRate]; d.paceSetRate = _pRate; d.pacePaused = _pPaused;
-    d.paceOutput = _pOut; d.paceDemand = _pDemand; d.paceRunning = _pRun;
-    d.paceLeadsOff = _dMode == SLDefibPacer && _pRun && _pDemand && [self brandRulesA] && !_ecgOn;
-    BOOL a, c, m; [self pacingActive:&a capture:&c mechanical:&m];
-    d.paceActive = a; d.paceCapture = c; d.paceMechanical = m;
-    d.voiceEnabled = [_dCfg[@"voice_prompts"] boolValue];
-    d.events = [_dEvents copy];
-    return d;
-}
-
-// Comandi del defibrillatore. Ritorna YES se il comando è suo (*handled), NO + error se invalido.
-- (BOOL)defibCommand:(NSString *)name value:(id)value handled:(BOOL *)handled error:(NSString **)error {
-    *handled = YES;
-    if ([name isEqualToString:@"defib_mode"]) {
-        NSArray *modes = @[@"off", @"aed", @"manual", @"pacer"];
-        if (![value isKindOfClass:[NSString class]] || ![modes containsObject:value]) {
-            if (error) *error = @"defib_mode: allowed off, aed, manual, pacer"; return NO;
-        }
-        [self defibSetMode:(SLDefibMode)[modes indexOfObject:value]];
-    } else if ([name isEqualToString:@"defib_energy"]) {
-        NSInteger v; if (!SLIntValue(value, 1, 360, &v, @"energy_j", error)) return NO;
-        if (![[SimulationState defibEnergies] containsObject:@(v)]) { if (error) *error = @"energy_j: not a selectable energy"; return NO; }
-        if (_dMode == SLDefibAED) { if (error) *error = @"defib_energy: not available in AED mode"; return NO; }
-        if (v != _dEnergy) {
-            _dEnergy = v;
-            if (_dCharge != SLChargeNone) [self defibDisarm:@"ENERGIA CAMBIATA: CARICA ANNULLATA"];
-        }
-    } else if ([name isEqualToString:@"defib_charge"]) {
-        if (_dMode != SLDefibManual) { if (error) *error = @"defib_charge: manual mode only"; return NO; }
-        if (!_padsOn) { [self defibNote:@"COLLEGARE LE PIASTRE"]; if (error) *error = @"defib_charge: pads not connected"; return NO; }
-        if (_dCharge != SLChargeNone) return YES;          // già in carica o carico: nessuna nuova carica
-        [self defibStartChargeEnergy:_dEnergy];
-        [self defibLog:[NSString stringWithFormat:@"Carica %ld J%@", (long)_dEnergy, _dSync ? @" (SYNC)" : @""] instructor:NO];
-    } else if ([name isEqualToString:@"defib_disarm"]) {
-        [self defibDisarm:@"CARICA ANNULLATA"];
-    } else if ([name isEqualToString:@"defib_shock"]) {
-        if (_dCharge != SLChargeReady) { if (error) *error = @"defib_shock: not charged"; return NO; }
-        if (!_padsOn) { [self defibDisarm:@"COLLEGARE LE PIASTRE"]; if (error) *error = @"defib_shock: pads not connected"; return NO; }
-        if (_dMode == SLDefibManual && _dSync) {
-            if (![self defibEcgAvailable]) { [self defibNote:@"SYNC: NESSUN ECG DALLE PIASTRE"]; if (error) *error = @"defib_shock: sync needs pads ECG"; return NO; }
-            _dSyncPending = YES; _dSyncSince = self.clock();     // si eroga alla prossima onda R (defibRWaveAt:)
-        } else {
-            [self defibDeliverSynced:NO];
-        }
-    } else if ([name isEqualToString:@"defib_sync"]) {
-        BOOL b; if (!SLBoolValue(value, &b, @"sync", error)) return NO;
-        if (_dMode != SLDefibManual) { if (error) *error = @"defib_sync: manual mode only"; return NO; }
-        if (b != _dSync) { _dSync = b; _dSyncPending = NO; [self defibLog:b ? @"SYNC attivato" : @"SYNC disattivato" instructor:NO]; }
-    } else if ([name isEqualToString:@"defib_analyze"]) {
-        if (_dMode != SLDefibAED) { if (error) *error = @"defib_analyze: AED mode only"; return NO; }
-        if (_aedPhase == SLAedCharging || _aedPhase == SLAedReady) return YES;
-        if (!_padsOn) [self aedPhase:SLAedPads say:@"Applicare le piastre sul torace nudo del paziente."];
-        else [self aedPhase:SLAedAnalyzing say:@"Analisi del ritmo in corso. Non toccare il paziente."];
-    } else if ([name isEqualToString:@"defib_aed_cpr"]) {
-        // DAE: "Pausa per RCP": toglie la carica e passa alla RCP
-        if (_dMode != SLDefibAED) { if (error) *error = @"defib_aed_cpr: AED mode only"; return NO; }
-        [self defibDisarm:nil];
-        [self aedPhase:SLAedCPR say:@"Pausa. Se necessario, iniziare la RCP."];
-    } else if ([name isEqualToString:@"defib_pacer"]) {
-        // {"rate":70,"output_ma":60,"demand":true,"running":true} (anche parziale)
-        if (![value isKindOfClass:[NSDictionary class]] || [value count] == 0) { if (error) *error = @"defib_pacer: value must be an object"; return NO; }
-        NSInteger rate = _pRate, out = _pOut; BOOL demand = _pDemand, run = _pRun, paused = _pPaused;
-        if (value[@"rate"] && !SLIntValue(value[@"rate"], 30, 210, &rate, @"rate", error)) return NO;
-        if (value[@"output_ma"] && !SLIntValue(value[@"output_ma"], 0, 200, &out, @"output_ma", error)) return NO;
-        if (value[@"demand"] && !SLBoolValue(value[@"demand"], &demand, @"demand", error)) return NO;
-        if (value[@"running"] && !SLBoolValue(value[@"running"], &run, @"running", error)) return NO;
-        if (value[@"paused"] && !SLBoolValue(value[@"paused"], &paused, @"paused", error)) return NO;
-        if (run && _dMode != SLDefibPacer) { if (error) *error = @"defib_pacer: pacer mode only"; return NO; }
-        if (run && !_padsOn) { [self defibNote:@"COLLEGARE LE PIASTRE"]; if (error) *error = @"defib_pacer: pads not connected"; return NO; }
-        // alcuni dispositivi: in demand il pacing non parte senza gli elettrodi ECG (manuale, 9.5.1)
-        if (run && !_pRun && [self brandRulesB] && demand && !_ecgOn) {
-            [self defibNote:@"DERIVAZIONI ECG SCOLLEGATE: PACING NON AVVIATO"]; if (error) *error = @"defib_pacer: demand pacing needs ECG leads"; return NO;
-        }
-        if (run != _pRun) [self defibLog:run ? [NSString stringWithFormat:@"Pacing avviato %ld ppm %ld mA %@", (long)rate, (long)out, demand ? @"demand" : @"fisso"]
-                                         : @"Pacing fermato" instructor:NO];
-        else if (run && (rate != _pRate || out != _pOut)) [self defibLog:[NSString stringWithFormat:@"Pacing %ld ppm %ld mA", (long)rate, (long)out] instructor:NO];
-        _pRate = rate; _pOut = out; _pDemand = demand; _pRun = run; _pPaused = run && paused;
-    } else if ([name isEqualToString:@"defib_event"]) {
-        // tasto EVENT: segna un evento nel registro (testo opzionale)
-        NSString *t = [value isKindOfClass:[NSString class]] && [value length] ? [value substringToIndex:MIN([value length], (NSUInteger)60)] : @"Evento marcato";
-        if (_dSession == 0) _dSession = self.clock();
-        [self defibLog:t instructor:NO];
-    } else if ([name isEqualToString:@"defib_outcome"]) {
-        // esito dell'ultimo shock: "stay" (resta nel ritmo pre-shock) oppure un ritmo
-        if (![value isKindOfClass:[NSString class]] || !([value isEqualToString:@"stay"] || [[SimulationState supportedRhythms] containsObject:value])) {
-            if (error) *error = @"defib_outcome: value must be \"stay\" or a rhythm"; return NO;
-        }
-        if ([value isEqualToString:@"stay"]) [self defibLog:[NSString stringWithFormat:@"Esito: resta in %@", SLRhythmName(_rhythm)] instructor:YES];
-        else [self defibConvertTo:value];
-        _dDecision = NO; _dDecisionFrom = nil;
-    } else if ([name isEqualToString:@"set_defib_config"]) {
-        if (![value isKindOfClass:[NSDictionary class]] || [value count] == 0) { if (error) *error = @"set_defib_config: value must be an object"; return NO; }
-        NSDictionary *ints = @{ @"shocks_to_convert": @[@0, @10], @"min_energy_j": @[@0, @360], @"cv_shocks_to_convert": @[@0, @10],
-                                @"cv_min_energy_j": @[@0, @360], @"capture_threshold_ma": @[@0, @200], @"aed_energy_j": @[@50, @360],
-                                @"aed_cpr_s": @[@30, @300] };
-        NSArray *bools = @[@"unsync_shock_vf", @"sync_stays_on", @"capture_possible", @"mechanical_capture", @"voice_prompts"];
-        NSArray *rhythms = @[@"post_shock_rhythm", @"cv_post_rhythm"];
-        id om = value[@"outcome_mode"];
-        if (om && !([om isEqual:@"instructor"] || [om isEqual:@"auto"])) { if (error) *error = @"outcome_mode: allowed instructor, auto"; return NO; }
-        NSMutableDictionary *next = [_dCfg mutableCopy];
-        for (NSString *k in value) {
-            if (ints[k]) { NSInteger v; if (!SLIntValue(value[k], [ints[k][0] integerValue], [ints[k][1] integerValue], &v, k, error)) return NO; next[k] = @(v); }
-            else if ([bools containsObject:k]) { BOOL b; if (!SLBoolValue(value[k], &b, k, error)) return NO; next[k] = @(b); }
-            else if ([rhythms containsObject:k]) {
-                if (![value[k] isKindOfClass:[NSString class]] || ![[SimulationState supportedRhythms] containsObject:value[k]]) {
-                    if (error) *error = [NSString stringWithFormat:@"%@: unsupported rhythm", k]; return NO;
-                }
-                next[k] = value[k];
-            } else if ([k isEqualToString:@"outcome_mode"]) { next[k] = value[k]; }
-            else { if (error) *error = [NSString stringWithFormat:@"set_defib_config: unknown key '%@'", k]; return NO; }
-        }
-        _dCfg = next;
-    } else {
-        *handled = NO;
-    }
-    return YES;
-}
-
-- (NSDictionary *)defibDictionary:(SLDefibInfo *)d {
-    NSArray *modes = @[@"off", @"aed", @"manual", @"pacer"];
-    NSArray *phases = @[@"pads", @"analyzing", @"charging", @"ready", @"cpr"];
-    NSArray *charges = @[@"none", @"charging", @"ready"];
-    return @{ @"mode": modes[d.mode], @"pads_connected": @(d.padsConnected), @"energy_j": @(d.energy),
-              @"charge": charges[d.charge], @"charge_progress": @(round(d.chargeProgress * 100) / 100),
-              @"charged_energy_j": @(d.chargedEnergy), @"sync": @(d.sync), @"sync_pending": @(d.syncPending),
-              @"aed_phase": phases[d.aedPhase], @"aed_remaining_s": @(d.aedRemaining), @"aed_shock_advised": @(d.aedShockAdvised),
-              @"message": d.message ?: @"", @"shock_count": @(d.shockCount), @"last_shock_energy_j": @(d.lastShockEnergy),
-              @"pacer": @{ @"rate_ppm": @(d.paceRate), @"output_ma": @(d.paceOutput), @"demand": @(d.paceDemand),
-                           @"running": @(d.paceRunning), @"paused": @(d.pacePaused), @"active": @(d.paceActive), @"capture": @(d.paceCapture),
-                           @"mechanical_capture": @(d.paceMechanical) },
-              @"outcome_pending": @(_dDecision), @"outcome_shock": @(_dDecisionShock),
-              @"outcome_from": _dDecisionFrom ?: [NSNull null], @"outcome_sync": @(_dDecisionSync), @"outcome_energy_j": @(_dDecisionEnergy),
-              @"config": [_dCfg copy], @"energies": [SimulationState defibEnergies], @"events": d.events ?: @[] };
-}
-
-- (void)noteOximeterSeen { @synchronized (self) { _oxiSeenAt = self.clock(); } }
-
-- (void)resetScenario {
-    @synchronized (self) { [self resetValues]; _devicePowered = NO; _revision++; }
-}
-
-- (SLSnapshot *)snapshot {
-    SLSnapshot *s = [SLSnapshot new];
-    @synchronized (self) {
-        s.revision = _revision; s.rhythm = _rhythm;
-        s.heartRate = _hr; s.spo2 = _spo2; s.respRate = _rr; s.etco2 = _etco2;
-        s.systolic = _sys; s.diastolic = _dia;
-        s.spo2SignalSetting = _spo2Valid;
-        // posizioni effettive: quelle indicate dalle regie, altrimenti quelle di serie per i sensori collegati
-        NSMutableDictionary *sites = [_sites mutableCopy];
-        NSDictionary *on = @{ SLSensorSpO2: @(_spo2On), SLSensorNIBP: @(_nibpOn), SLSensorART: @(_artOn), SLSensorOxi: @(_oxiOn) };
-        for (NSString *k in on) if ([on[k] boolValue] && !sites[k] && SLDefaultSite(k)) sites[k] = SLDefaultSite(k);
-        s.sensorSites = sites;
-        // bracciale in misura sullo stesso braccio della sonda: il dito non è perfuso, niente pletismo
-        NSString *cuffSide = SLSiteSide(sites[SLSensorNIBP]), *spo2Side = SLSiteSide(sites[SLSensorSpO2]);
-        s.spo2CuffOccluded = _spo2On && _nibpOn && _nibpStatus == SLNibpMeasuring && cuffSide && spo2Side &&
-                             [sites[SLSensorNIBP] hasPrefix:@"upper_arm"] && [sites[SLSensorSpO2] hasPrefix:@"finger"] && [cuffSide isEqualToString:spo2Side];
-        s.spo2SignalValid = _spo2Valid && !s.spo2CuffOccluded;
-        // linea arteriosa sullo stesso braccio del bracciale in misura: a valle del bracciale chiuso la curva perde la pulsatilità
-        NSString *artSide = SLSiteSide(sites[SLSensorART]);
-        s.artCuffOccluded = _artOn && _nibpOn && _nibpStatus == SLNibpMeasuring && cuffSide && artSide &&
-                            [sites[SLSensorNIBP] hasPrefix:@"upper_arm"] && SLArmArterySite(sites[SLSensorART]) && [cuffSide isEqualToString:artSide];
-        s.ecgConnected = _ecgOn; s.spo2Connected = _spo2On; s.nibpConnected = _nibpOn;
-        s.etco2Connected = _etco2On; s.artConnected = _artOn;
-        s.tempConnected = _tempOn; s.padsConnected = _padsOn;
-        s.oxiConnected = _oxiOn; s.oxiPower = _oxiPower; s.oxiVolume = _oxiVolume; s.oxiLimits = _oxiLimits;
-        s.oxiSensorSince = _oxiOn ? MAX(0, self.clock() - _oxiConnAt) : -1;
-        s.oxiOnline = _oxiSeenAt > 0 && self.clock() - _oxiSeenAt < 6;
-        s.oxiMutedRemaining = (NSInteger)ceil(MAX(0, _oxiMutedUntil - self.clock()));
-        NSString *oxiSide = SLSiteSide(sites[SLSensorOxi]);
-        s.oxiCuffOccluded = _oxiOn && _nibpOn && _nibpStatus == SLNibpMeasuring && cuffSide && oxiSide &&
-                            [sites[SLSensorNIBP] hasPrefix:@"upper_arm"] && [sites[SLSensorOxi] hasPrefix:@"finger"] && [cuffSide isEqualToString:oxiSide];
-        s.spo2DelaySec = _spo2Delay; s.spo2LowPerfusionFlag = _spo2LowPerf;
-        s.operatorTouch = _touchUntil > self.clock();
-        s.patientMotion = _motion; s.patientMotionRemaining = (_motion && _motionUntil > 0) ? (NSInteger)ceil(MAX(0, _motionUntil - self.clock())) : 0;
-        s.spo2Searching = _spo2On && _spo2Stage == 1; s.spo2Acquiring = _spo2On && _spo2Stage < 3;
-        s.temperatureTenths = _tempT; s.crtTenths = _crtT; s.crtEnabled = _crtOn; s.crtAssessSeq = _crtSeq; s.layout = _layout;
-        s.devicePowered = _devicePowered;
-        s.defib = [self defibInfoAt:self.clock()];
-        s.nibpStatus = _nibpStatus; s.nibpError = _nibpError; s.nibpStartedAt = _nibpStartedAt;
-        s.nibpTarget = _nibpTarget; s.nibpEnd = _nibpEnd; s.nibpCuffOK = _nibpCuffOK;
-        s.nibpLastSystolic = _nibpLastSys; s.nibpLastDiastolic = _nibpLastDia; s.nibpMeasuredAt = _nibpMeasuredAt;
-        s.alarmsMuted = _muted;
-        s.alarmsMutedRemaining = _muted ? (NSInteger)ceil(MAX(0, _mutedUntil - self.clock())) : 0; s.qrsBeepEnabled = _qrsBeep; s.volume = _volume;
-        s.simulationRunning = _running;
-        s.scenarioTime = _scenAccum + (_running && _scenSince > 0 ? self.clock() - _scenSince : 0);
-        s.alarmLimits = _limits;
-        s.autoPhysiology = _autoPhysio;
-        s.cprActive = _cpr;
-        // ventilazione manuale: con l'RCP in corso, o in apnea, il paziente non respira da solo: il capnogramma mostra
-        // solo le insufflazioni dei partecipanti (segnalate dall'istruttore) e la FR è quella delle insufflazioni.
-        s.respRateSet = _rr; s.etco2Set = _etco2;
-        BOOL manual = _cpr || _rr < 1;
-        s.ventilationManual = manual;
-        if (manual) {
-            NSTimeInterval now = self.clock();
-            if (!_breaths) _breaths = [NSMutableArray array];
-            while (_breaths.count && now - _breaths.firstObject.doubleValue > 60) [_breaths removeObjectAtIndex:0];
-            s.breathTimes = [_breaths copy];
-            BOOL recent = _breaths.count && now - _breaths.lastObject.doubleValue <= 30;      // dopo 30 s senza ventilare: EtCO2 "---"
-            s.respRate = recent ? (NSInteger)MAX(1, _breaths.count) : 0;
-            if (_etco2 < 1 && recent) s.etco2 = _cpr ? 15 : 35;          // un'insufflazione porta sempre un po' di CO2
-        } else s.breathTimes = @[];
-        s.alarmEnabled = [_alarmOn copy];                // copia: il dizionario originale cambia con i comandi
-        s.nibpIntervalMin = _nibpInterval; s.nibpNextAt = _nibpNext;
-        NSTimeInterval now = self.clock();
-        NSMutableDictionary *tr = [NSMutableDictionary dictionary];
-        for (NSString *k in _ramps) {
-            NSDictionary *r = _ramps[k];
-            double rem = [r[@"start"] doubleValue] + [r[@"dur"] doubleValue] - now;
-            tr[k] = @{ @"to": r[@"to"], @"remaining_s": @((NSInteger)ceil(MAX(0, rem))) };
-        }
-        s.transitions = tr;
-        if (_chainActive && _chainIndex < (NSInteger)_chainSteps.count) {
-            NSDictionary *st = _chainSteps[_chainIndex];
-            double len = _chainWaiting ? [st[@"wait_s"] doubleValue] : [st[@"duration_s"] doubleValue];
-            NSString *lbl = [st[@"label"] isKindOfClass:[NSString class]] ? st[@"label"] : @"";
-            s.chain = @{ @"active": @YES, @"name": _chainName ?: @"", @"step": @(_chainIndex + 1), @"steps": @(_chainSteps.count),
-                         @"label": lbl, @"phase": _chainWaiting ? @"waiting" : @"running",
-                         @"remaining_s": @((NSInteger)ceil(MAX(0, _chainPhaseStart + len - now))) };
-        } else {
-            s.chain = @{ @"active": @NO };
-        }
-    }
-    return s;
-}
-
-#pragma mark Validazione
-
-static BOOL SLIsBool(id v) {
-    return [v isKindOfClass:[NSNumber class]] && CFGetTypeID((__bridge CFTypeRef)v) == CFBooleanGetTypeID();
-}
-
-static BOOL SLIntValue(id v, NSInteger min, NSInteger max, NSInteger *out, NSString *name, NSString **err) {
-    if (![v isKindOfClass:[NSNumber class]] || SLIsBool(v)) {
-        if (err) *err = [NSString stringWithFormat:@"%@: numeric value required", name];
-        return NO;
-    }
-    double d = [v doubleValue];
-    if (d != d || d < min || d > max) {   // d != d -> NaN
-        if (err) *err = [NSString stringWithFormat:@"%@: value out of range [%ld..%ld]", name, (long)min, (long)max];
-        return NO;
-    }
-    *out = (NSInteger)lround(d);
-    return YES;
-}
-
-static BOOL SLBoolValue(id v, BOOL *out, NSString *name, NSString **err) {
-    if (!SLIsBool(v)) {
-        if (err) *err = [NSString stringWithFormat:@"%@: boolean value required", name];
-        return NO;
-    }
-    *out = [v boolValue];
-    return YES;
-}
-
-- (void)spo2Connect:(BOOL)on {
-    if (on && !_spo2On) {                         // sonda appena messa: ricerca del polso, poi il valore
-        _spo2ConnAt = self.clock();
-        _spo2Stage = _spo2Delay > 0 ? 1 : 3;
-    }
-    _spo2On = on;
-}
-
-- (BOOL)setSensor:(NSString *)sensor connected:(BOOL)on error:(NSString **)error {
-    if ([sensor isEqualToString:SLSensorECG]) _ecgOn = on;
-    else if ([sensor isEqualToString:SLSensorSpO2]) [self spo2Connect:on];
-    else if ([sensor isEqualToString:SLSensorNIBP]) {
-        if (on && !_nibpOn && _nibpStatus == SLNibpError && [_nibpError isEqualToString:@"cuff"]) { _nibpStatus = SLNibpIdle; _nibpError = nil; }   // bracciale messo: l'errore di perdita sparisce
-        _nibpOn = on;
-        if (!on && _nibpStatus == SLNibpMeasuring) {         // bracciale staccato durante la misura
-            _nibpStatus = SLNibpError; _nibpError = @"cuff"; _nibpLastSys = -1; _nibpLastDia = -1; _nibpMeasuredAt = nil;   // perdita: il valore precedente non è più valido
-        }
-    }
-    else if ([sensor isEqualToString:SLSensorEtCO2]) _etco2On = on;
-    else if ([sensor isEqualToString:SLSensorART]) _artOn = on;
-    else if ([sensor isEqualToString:SLSensorTemp]) _tempOn = on;
-    else if ([sensor isEqualToString:SLSensorPads]) { if (on != _padsOn) { _padsOn = on; [self defibPadsChanged]; } }
-    else if ([sensor isEqualToString:SLSensorOxi]) { if (on && !_oxiOn) _oxiConnAt = self.clock(); _oxiOn = on; }
-    else {
-        if (error) *error = [NSString stringWithFormat:@"sensor: unsupported value; allowed: %@",
-                             [[SimulationState supportedSensors] componentsJoinedByString:@", "]];
-        return NO;
-    }
-    return YES;
-}
-
-- (BOOL)validateTransition:(NSDictionary *)value error:(NSString **)error {
-    @synchronized (self) { return [self transition:value apply:NO error:error]; }
-}
-
-- (BOOL)applyCommand:(NSDictionary *)cmd error:(NSString **)error {
-    if (![cmd isKindOfClass:[NSDictionary class]]) { if (error) *error = @"body must be a JSON object"; return NO; }
-    id dev = cmd[@"device_id"];
-    if (dev && (![dev isKindOfClass:[NSString class]] || ![dev isEqualToString:self.deviceId])) {
-        if (error) *error = @"device_id does not match this monitor"; return NO;
-    }
-    NSString *name = cmd[@"command"];
-    if (![name isKindOfClass:[NSString class]]) { if (error) *error = @"missing 'command'"; return NO; }
-    id value = cmd[@"value"];
-
-    @synchronized (self) {
-        BOOL handled = NO;
-        if (![self defibCommand:name value:value handled:&handled error:error]) return NO;
-        if (handled) { _revision++; return YES; }
-        if ([name isEqualToString:@"set_heart_rate"]) {
-            NSInteger v; if (!SLIntValue(value, kHRMin, kHRMax, &v, @"heart_rate_bpm", error)) return NO;
-            _hr = v; [_ramps removeObjectForKey:@"heart_rate_bpm"];
-            [self asystoleIfZeroRate];
-        } else if ([name isEqualToString:@"set_rhythm"]) {
-            if (![value isKindOfClass:[NSString class]] || ![[SimulationState supportedRhythms] containsObject:value]) {
-                if (error) *error = [NSString stringWithFormat:@"rhythm: unsupported value; allowed: %@",
-                                     [[SimulationState supportedRhythms] componentsJoinedByString:@", "]];
-                return NO;
-            }
-            [self applyRhythm:value];
-        } else if ([name isEqualToString:@"set_spo2"]) {
-            NSInteger v; if (!SLIntValue(value, kSpO2Min, kSpO2Max, &v, @"spo2_percent", error)) return NO;
-            _spo2 = v; [_ramps removeObjectForKey:@"spo2_percent"];
-            if (_apneaSince > 0) { _spo2PreApnea = v; _apneaSince = self.clock() - 20; }   // in apnea: riparte da qui
-        } else if ([name isEqualToString:@"set_spo2_delay"]) {
-            // secondi tra il collegamento della sonda e la comparsa del valore (metà: ricerca, metà: onda senza numero)
-            NSInteger v; if (!SLIntValue(value, 0, 120, &v, @"spo2_delay_s", error)) return NO;
-            _spo2Delay = v;
-        } else if ([name isEqualToString:@"patient_touch"]) {
-            // PUSH: un operatore tocca / scuote il paziente per N secondi (1-10, predefinito 3), con qualsiasi ritmo
-            double dur = 3;
-            if (value && ![value isKindOfClass:[NSNull class]]) {
-                if (![value isKindOfClass:[NSNumber class]] || SLIsBool(value) || [value doubleValue] < 1 || [value doubleValue] > 10) { if (error) *error = @"patient_touch: seconds 1-10"; return NO; }
-                dur = [value doubleValue];
-            }
-            _touchUntil = MAX(_touchUntil, self.clock() + dur);
-            [self defibLog:@"Operatore tocca il paziente" instructor:YES];
-        } else if ([name isEqualToString:@"set_patient_motion"]) {
-            // "off" | "light" | "strong"  oppure  {"level": ..., "duration_s": 0-120}  (0 = finché non viene fermato)
-            NSString *lv = value; double dur = 0;
-            if ([value isKindOfClass:[NSDictionary class]]) {
-                lv = value[@"level"];
-                id d = value[@"duration_s"];
-                if (d) { if (![d isKindOfClass:[NSNumber class]] || SLIsBool(d) || [d doubleValue] < 0 || [d doubleValue] > 120) { if (error) *error = @"duration_s must be 0-120"; return NO; } dur = [d doubleValue]; }
-            }
-            NSUInteger li = [lv isKindOfClass:[NSString class]] ? [@[@"off", @"light", @"strong"] indexOfObject:lv] : NSNotFound;
-            if (li == NSNotFound) { if (error) *error = @"patient motion must be off, light or strong"; return NO; }
-            if (li > 0 && ![self effectivePulse]) { if (error) *error = @"patient motion requires a rhythm with pulse (use patient_touch)"; return NO; }
-            _motion = (NSInteger)li;
-            _motionUntil = (_motion && dur > 0) ? self.clock() + dur : 0;
-            if (_motion == 2 && _nibpStatus == SLNibpMeasuring) _nibpMotionHit = YES;
-            if (_motion) [self defibLog:_motion == 2 ? @"Movimenti marcati del paziente" : @"Movimenti lievi del paziente" instructor:YES];
-        } else if ([name isEqualToString:@"set_spo2_low_perfusion"]) {
-            BOOL b; if (!SLBoolValue(value, &b, @"spo2_low_perfusion", error)) return NO;
-            _spo2LowPerf = b;
-        } else if ([name isEqualToString:@"set_temperature"]) {
-            if (![value isKindOfClass:[NSNumber class]] || SLIsBool(value) || [value doubleValue] != [value doubleValue]
-                || [value doubleValue] < 25.0 || [value doubleValue] > 45.0) {
-                if (error) *error = @"temperature_c: value out of range [25..45]"; return NO;
-            }
-            _tempT = lround([value doubleValue] * 10.0);
-        } else if ([name isEqualToString:@"set_crt"]) {
-            if (![value isKindOfClass:[NSNumber class]] || SLIsBool(value) || [value doubleValue] != [value doubleValue]
-                || [value doubleValue] < 0.5 || [value doubleValue] > 10.0) {
-                if (error) *error = @"crt_s: value out of range [0.5..10]"; return NO;
-            }
-            _crtT = lround([value doubleValue] * 10.0);
-        } else if ([name isEqualToString:@"assess_crt"]) {
-            // l'istruttore fa valutare il refill (il partecipante lo chiede a voce invece di toccare il monitor):
-            // sul monitor parte la stessa valutazione del tocco, ~3 s poi compare il tempo
-            _crtSeq++; _crtOn = YES;
-        } else if ([name isEqualToString:@"set_crt_enabled"]) {
-            BOOL b; if (!SLBoolValue(value, &b, @"crt_enabled", error)) return NO;
-            _crtOn = b;
-        } else if ([name isEqualToString:@"set_layout"]) {
-            if (![value isKindOfClass:[NSString class]] || ![[SimulationState supportedLayouts] containsObject:value]) {
-                if (error) *error = [@"layout: allowed " stringByAppendingString:[[SimulationState supportedLayouts] componentsJoinedByString:@", "]]; return NO;
-            }
-            _layout = [value copy];
-        } else if ([name isEqualToString:@"set_spo2_signal_valid"]) {
-            BOOL b; if (!SLBoolValue(value, &b, @"spo2_signal_valid", error)) return NO;
-            _spo2Valid = b;
-        } else if ([name isEqualToString:@"set_sensor"]) {
-            // {"command":"set_sensor","value":{"sensor":"ecg","connected":false}}
-            if (![value isKindOfClass:[NSDictionary class]] || ![value[@"sensor"] isKindOfClass:[NSString class]]) {
-                if (error) *error = @"set_sensor: value must be {\"sensor\":name,\"connected\":bool}"; return NO;
-            }
-            BOOL b; if (!SLBoolValue(value[@"connected"], &b, @"connected", error)) return NO;
-            id site = value[@"site"];           // facoltativo: dove è messo il sensore sul paziente
-            if (site && site != [NSNull null]) {
-                NSCharacterSet *bad = [[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz0123456789_"] invertedSet];
-                if (![site isKindOfClass:[NSString class]] || [site length] == 0 || [site length] > 24 || [site rangeOfCharacterFromSet:bad].location != NSNotFound) {
-                    if (error) *error = @"site: lowercase letters, digits and _ (max 24)"; return NO;
-                }
-            }
-            if (![self setSensor:value[@"sensor"] connected:b error:error]) return NO;
-            if (!b) [_sites removeObjectForKey:value[@"sensor"]];
-            else if ([site isKindOfClass:[NSString class]]) _sites[value[@"sensor"]] = site;
-            // senza lato esplicito vale quello di serie (SLDefaultSite, applicato nello snapshot): uguale in monitor e regie
-        } else if ([name isEqualToString:@"set_probe_connected"]) {          // compatibilità v0.1 (SpO2)
-            BOOL b; if (!SLBoolValue(value, &b, @"probe_connected", error)) return NO;
-            [self spo2Connect:b];
-        } else if ([name isEqualToString:@"set_resp_rate"]) {
-            NSInteger v; if (!SLIntValue(value, kRRMin, kRRMax, &v, @"respiratory_rate_rpm", error)) return NO;
-            NSInteger oldRR = _rr;
-            _rr = v; [_ramps removeObjectForKey:@"respiratory_rate_rpm"];
-            [self coupleEtCO2FromRR:oldRR to:v duration:45];
-        } else if ([name isEqualToString:@"set_etco2"]) {
-            NSInteger v; if (!SLIntValue(value, kEtCO2Min, kEtCO2Max, &v, @"etco2_mmhg", error)) return NO;
-            _etco2 = v; [_ramps removeObjectForKey:@"etco2_mmhg"];
-        } else if ([name isEqualToString:@"set_bp"] || [name isEqualToString:@"set_nibp"]) {
-            // PA del paziente: la mostra l'ART in continuo e la misura la NIBP
-            if (![value isKindOfClass:[NSDictionary class]]) { if (error) *error = @"set_bp: value must be {\"systolic\":n,\"diastolic\":n}"; return NO; }
-            NSInteger s, d;
-            if (!SLIntValue(value[@"systolic"], kSysMin, kSysMax, &s, @"systolic_mmhg", error)) return NO;
-            if (!SLIntValue(value[@"diastolic"], kDiaMin, kDiaMax, &d, @"diastolic_mmhg", error)) return NO;
-            if (d >= s && s > 0) { if (error) *error = @"set_bp: diastolic must be lower than systolic"; return NO; }
-            _sys = s; _dia = d;
-            [_ramps removeObjectForKey:@"systolic_mmhg"]; [_ramps removeObjectForKey:@"diastolic_mmhg"];
-            if (_baseline) {   // durante l'arresto: la nuova PA diventa l'obiettivo del ROSC
-                NSMutableDictionary *nb = [_baseline mutableCopy]; nb[@"systolic_mmhg"] = @(s); nb[@"diastolic_mmhg"] = @(d); _baseline = nb;
-            }
-        } else if ([name isEqualToString:@"mute_alarms"]) {
-            // true/false (silenziamento standard) oppure un numero di secondi 1..900 (es. alcuni dispositivi: 120 s, sospensione 15 min)
-            BOOL b = YES; NSInteger secs = 0;
-            if (value && [value isKindOfClass:[NSNumber class]] && !SLIsBool(value)) {
-                if (!SLIntValue(value, 1, 900, &secs, @"alarms_muted_s", error)) return NO;
-            } else if (value && !SLBoolValue(value, &b, @"alarms_muted", error)) return NO;
-            _muted = b;
-            _mutedUntil = b ? self.clock() + (secs > 0 ? secs : self.muteDuration) : 0;
-        } else if ([name isEqualToString:@"set_oximeter"]) {
-            // saturimetro palmare: {power, volume, alarm_limits{spo2_low,spo2_high,pr_low,pr_high}, mute_s (0 = riattiva)}
-            if (![value isKindOfClass:[NSDictionary class]]) { if (error) *error = @"value: object expected"; return NO; }
-            BOOL b; NSInteger v;
-            if (value[@"power"]) { if (!SLBoolValue(value[@"power"], &b, @"power", error)) return NO; _oxiPower = b; if (!b) _oxiMutedUntil = 0; }
-            if (value[@"volume"]) { if (!SLIntValue(value[@"volume"], 0, 100, &v, @"volume", error)) return NO; _oxiVolume = v; }
-            if (value[@"mute_s"]) { if (!SLIntValue(value[@"mute_s"], 0, 900, &v, @"mute_s", error)) return NO; _oxiMutedUntil = v ? self.clock() + v : 0; }
-            NSDictionary *lim = value[@"alarm_limits"];
-            if (lim) {
-                if (![lim isKindOfClass:[NSDictionary class]]) { if (error) *error = @"alarm_limits: object expected"; return NO; }
-                NSMutableDictionary *next = [_oxiLimits mutableCopy]; NSDictionary *rg = SLOxiLimitRanges();
-                for (NSString *k in lim) {
-                    if (!rg[k]) { if (error) *error = [NSString stringWithFormat:@"alarm_limits.%@: unknown limit", k]; return NO; }
-                    if (!SLIntValue(lim[k], [rg[k][0] integerValue], [rg[k][1] integerValue], &v, k, error)) return NO; next[k] = @(v);
-                }
-                if ([next[@"spo2_low"] integerValue] >= [next[@"spo2_high"] integerValue] || [next[@"pr_low"] integerValue] >= [next[@"pr_high"] integerValue]) {
-                    if (error) *error = @"alarm_limits: low limit must be below high limit"; return NO;
-                }
-                _oxiLimits = next;
-            }
-        } else if ([name isEqualToString:@"set_qrs_beep"]) {
-            BOOL b; if (!SLBoolValue(value, &b, @"qrs_beep_enabled", error)) return NO;
-            _qrsBeep = b;
-        } else if ([name isEqualToString:@"set_volume"]) {
-            NSInteger v; if (!SLIntValue(value, 0, 100, &v, @"volume_percent", error)) return NO;
-            _volume = v;
-        } else if ([name isEqualToString:@"set_alarm_limits"]) {
-            // {"command":"set_alarm_limits","value":{"hr_low":45,"hr_high":130}}  (anche parziale)
-            if (![value isKindOfClass:[NSDictionary class]] || [value count] == 0) {
-                if (error) *error = @"set_alarm_limits: value must be an object like {\"hr_low\":50}"; return NO;
-            }
-            NSMutableDictionary *next = [_limits mutableCopy];
-            NSDictionary *ranges = SLLimitRanges();
-            for (NSString *k in value) {
-                NSArray *r = ranges[k];
-                if (!r) { if (error) *error = [NSString stringWithFormat:@"set_alarm_limits: unknown limit '%@'", k]; return NO; }
-                NSInteger v; if (!SLIntValue(value[k], [r[0] integerValue], [r[1] integerValue], &v, k, error)) return NO;
-                next[k] = @(v);
-            }
-            for (NSString *pfx in @[@"hr", @"rr", @"etco2", @"sys"]) {
-                NSString *lo = [pfx stringByAppendingString:@"_low"], *hi = [pfx stringByAppendingString:@"_high"];
-                if ([next[lo] integerValue] >= [next[hi] integerValue]) {
-                    if (error) *error = [NSString stringWithFormat:@"set_alarm_limits: %@ must be lower than %@", lo, hi]; return NO;
-                }
-            }
-            _limits = next;
-        } else if ([name isEqualToString:@"reset_alarm_limits"]) {
-            _limits = [[SimulationState defaultAlarmLimits] mutableCopy];
-        } else if ([name isEqualToString:@"transition"]) {
-            // {"command":"transition","value":{"params":{"heart_rate_bpm":140},"duration_s":60,"rhythm":"afib"}}
-            if (![self transition:value apply:YES error:error]) return NO;
-        } else if ([name isEqualToString:@"cancel_transitions"]) {
-            // senza valore: tutte; con ["heart_rate_bpm", ...]: solo quei parametri (restano al valore raggiunto)
-            if ([value isKindOfClass:[NSArray class]]) { for (id k in value) if ([k isKindOfClass:[NSString class]]) [_ramps removeObjectForKey:k]; }
-            else if (value) { if (error) *error = @"cancel_transitions: value must be an array of parameter names"; return NO; }
-            else [_ramps removeAllObjects];
-        } else if ([name isEqualToString:@"run_chain"]) {
-            // {"command":"run_chain","value":{"name":"...","steps":[{"wait_s":10,"duration_s":30,"rhythm":"vf","params":{...},"label":"..."}]}}
-            NSArray *steps = [value isKindOfClass:[NSDictionary class]] ? value[@"steps"] : nil;
-            if (![steps isKindOfClass:[NSArray class]] || steps.count == 0 || steps.count > 40) {
-                if (error) *error = @"run_chain: value.steps must be an array of 1..40 steps"; return NO;
-            }
-            for (NSUInteger i = 0; i < steps.count; i++) {
-                NSDictionary *st = steps[i]; NSInteger w;
-                if (![st isKindOfClass:[NSDictionary class]]) { if (error) *error = [NSString stringWithFormat:@"run_chain: step %lu is not an object", (unsigned long)i + 1]; return NO; }
-                if (st[@"wait_s"] && !SLIntValue(st[@"wait_s"], 0, 3600, &w, @"wait_s", error)) return NO;
-                NSString *e2 = nil;
-                if (![self transition:st apply:NO error:&e2]) { if (error) *error = [NSString stringWithFormat:@"run_chain: step %lu: %@", (unsigned long)i + 1, e2]; return NO; }
-            }
-            _chainSteps = [steps copy];
-            NSString *nm = value[@"name"];
-            _chainName = [nm isKindOfClass:[NSString class]] ? [nm substringToIndex:MIN(nm.length, (NSUInteger)60)] : @"catena";
-            _chainIndex = 0; _chainWaiting = YES; _chainPhaseStart = self.clock(); _chainActive = YES;
-            [self advanceChainAt:_chainPhaseStart];
-        } else if ([name isEqualToString:@"stop_chain"]) {
-            _chainActive = NO; [_ramps removeAllObjects];
-        } else if ([name isEqualToString:@"set_auto_physiology"]) {
-            BOOL b; if (!SLBoolValue(value, &b, @"auto_physiology", error)) return NO;
-            _autoPhysio = b; if (!b) _baseline = nil;
-        } else if ([name isEqualToString:@"set_alarm_enabled"]) {
-            // {"command":"set_alarm_enabled","value":{"param":"hr","enabled":false}}
-            NSString *pk = [value isKindOfClass:[NSDictionary class]] ? value[@"param"] : nil;
-            if (![pk isKindOfClass:[NSString class]] || !_alarmOn[pk]) {
-                if (error) *error = @"set_alarm_enabled: param must be one of hr, spo2, art, nibp, rr, etco2"; return NO;
-            }
-            BOOL b; if (!SLBoolValue(value[@"enabled"], &b, @"enabled", error)) return NO;
-            _alarmOn[pk] = @(b);
-        } else if ([name isEqualToString:@"ventilate"]) {
-            // una insufflazione dei partecipanti (pallone, ventilatore, bocca a bocca): onda di CO2 e valore a monitor
-            if (!(_cpr || _rr < 1)) { if (error) *error = @"ventilate: the patient is breathing on his own (only during CPR or apnoea)"; return NO; }
-            if (!_breaths) _breaths = [NSMutableArray array];
-            NSTimeInterval now = self.clock();
-            if (!_breaths.count || now - _breaths.lastObject.doubleValue > 0.8) [_breaths addObject:@(now)];   // due tocchi ravvicinati = uno
-        } else if ([name isEqualToString:@"set_cpr"]) {
-            BOOL b; if (!SLBoolValue(value, &b, @"cpr_active", error)) return NO;
-            if (b != _cpr) {
-                _cpr = b;
-                if (_autoPhysio && ![SimulationState rhythmHasPulse:_rhythm]) {
-                    // RCP efficace: EtCO2 10-20 mmHg, ventilazioni 10/min; stop: crollo
-                    if (b) { [self rampParam:@"etco2_mmhg" to:15 duration:10]; [self rampParam:@"respiratory_rate_rpm" to:10 duration:5]; }
-                    else   { [self rampParam:@"etco2_mmhg" to:0 duration:15]; [self rampParam:@"respiratory_rate_rpm" to:0 duration:5]; }
-                }
-            }
-        } else if ([name isEqualToString:@"set_nibp_interval"]) {
-            // minuti tra due misure automatiche (0 = spenta); la prima parte dopo un intervallo
-            NSInteger v; if (!SLIntValue(value, 0, 60, &v, @"nibp_interval_min", error)) return NO;
-            if (![[SimulationState nibpIntervals] containsObject:@(v)]) { if (error) *error = @"nibp_interval_min: allowed 0,1,2,3,5,10,15,30,60"; return NO; }
-            _nibpInterval = v; _nibpNext = v > 0 ? self.clock() + v * 60.0 : 0;
-        } else if ([name isEqualToString:@"set_simulation_running"]) {
-            BOOL b; if (!SLBoolValue(value, &b, @"simulation_running", error)) return NO;
-            if (b != _running) {                                   // il timer di scenario non conta le pause
-                if (b) { _scenSince = self.clock(); }
-                else if (_scenSince > 0) { _scenAccum += self.clock() - _scenSince; _scenSince = 0; }
-            }
-            _running = b;
-        } else if ([name isEqualToString:@"reset_clock"]) {
-            // azzera SOLO l'orologio di scenario (parametri, sonde e contatori restano): lo usa l'istruttore
-            // e l'avvio di uno scenario a fasi
-            _scenAccum = 0; _scenSince = _running ? self.clock() : 0;
-        } else if ([name isEqualToString:@"reset_scenario"]) {
-            [self resetValues];
-            _devicePowered = NO; // il reset spegne sempre il monitor (torna lo standby)
-        } else {
-            if (error) *error = [NSString stringWithFormat:@"unknown command '%@'", name];
-            return NO;
-        }
-        _revision++;
-    }
-    return YES;
-}
-
-- (BOOL)startNibpMeasurementError:(NSString **)error {
-    @synchronized (self) {
-        if (_nibpStatus == SLNibpMeasuring) { if (error) *error = @"NIBP measurement already in progress"; return NO; }
-        _nibpStatus = SLNibpMeasuring;
-        _nibpError = nil; _nibpMotionHit = (_motion == 2);
-        _nibpStartedAt = self.clock();
-        _nibpCuffOK = _nibpOn;
-        // gonfia ~30 mmHg sopra la sistolica (minimo 140); se non trova oscillazioni scende fino a 20
-        _nibpTarget = MAX(140.0, (double)_sys + 30.0);
-        BOOL pulse = [self effectivePulse] && _sys > 0;
-        _nibpEnd = pulse ? MAX(20.0, (double)_dia - 12.0) : 20.0;
-        _revision++;
-    }
-    return YES;
-}
-
-- (void)tickAtTime:(NSTimeInterval)now {
-    @synchronized (self) {
-        [self defibTickAt:now];
-        if (_spo2On && _spo2Stage < 3) {          // acquisizione SpO2: ricerca -> onda -> valore
-            NSInteger st = now - _spo2ConnAt >= _spo2Delay ? 3 : (now - _spo2ConnAt >= _spo2Delay / 2.0 ? 2 : 1);
-            if (st != _spo2Stage) { _spo2Stage = st; _revision++; }
-        }
-        [self advanceChainAt:now];
-        [self apneaPhysiologyAt:now];
-        // NIBP automatica: quando scade l'intervallo parte una misura (se non ce n'è già una)
-        if (_nibpInterval > 0 && _nibpNext > 0 && now >= _nibpNext) {
-            if (_nibpStatus != SLNibpMeasuring) {
-                _nibpStatus = SLNibpMeasuring; _nibpError = nil; _nibpMotionHit = (_motion == 2); _nibpStartedAt = now; _nibpCuffOK = _nibpOn;
-                _nibpTarget = MAX(140.0, (double)_sys + 30.0);
-                BOOL pulse = [self effectivePulse] && _sys > 0;
-                _nibpEnd = pulse ? MAX(20.0, (double)_dia - 12.0) : 20.0;
-            }
-            _nibpNext = now + _nibpInterval * 60.0;
-            _revision++;
-        }
-        if (_ramps.count) [self advanceRampsAt:now];
-        for (NSDictionary *sc in [_scheduled copy]) {
-            if (now >= [sc[@"at"] doubleValue]) {
-                _rampStartOverride = [sc[@"at"] doubleValue];        // la rampa parte all'istante programmato
-                [self rampParam:sc[@"key"] to:[sc[@"to"] integerValue] duration:[sc[@"dur"] doubleValue]];
-                _rampStartOverride = 0;
-                [_scheduled removeObject:sc];
-                [self advanceRampsAt:now];                            // applica subito il tratto già trascorso
-            }
-        }
-        if (_motion && _motionUntil > 0 && now >= _motionUntil) { _motion = 0; _motionUntil = 0; _revision++; }   // fine del movimento a tempo
-        if (_motion && ![self effectivePulse]) { _motion = 0; _motionUntil = 0; _revision++; }                     // senza polso il paziente non si muove
-        if (_touchUntil > 0 && now >= _touchUntil) { _touchUntil = 0; _revision++; }
-        if (_nibpStatus == SLNibpMeasuring && _motion == 2) _nibpMotionHit = YES;
-        if (_nibpStatus == SLNibpMeasuring) {
-            SLSnapshot *s = [SLSnapshot new];
-            s.nibpStatus = _nibpStatus; s.nibpStartedAt = _nibpStartedAt;
-            s.nibpTarget = _nibpTarget; s.nibpEnd = _nibpEnd; s.nibpCuffOK = _nibpCuffOK;
-            if (now - _nibpStartedAt >= SLNibpTotalDuration(s)) {
-                if (!_nibpCuffOK) {
-                    _nibpStatus = SLNibpError; _nibpError = @"cuff"; _nibpLastSys = -1; _nibpLastDia = -1; _nibpMeasuredAt = nil;   // perdita: il valore precedente non è più valido
-                } else if (_nibpMotionHit) {
-                    _nibpStatus = SLNibpError; _nibpError = @"motion";      // artefatto da movimento: misura non riuscita
-                } else if ([self effectivePulse] && _sys > 0) {
-                    // l'oscillometria non coincide mai esattamente con la PA invasiva: scarto di pochi mmHg
-                    NSInteger js = (NSInteger)arc4random_uniform(9) - 4, jd = (NSInteger)arc4random_uniform(7) - 3;
-                    _nibpLastSys = MAX(0, _sys + js); _nibpLastDia = MAX(0, MIN(_nibpLastSys - 5, _dia + jd));
-                    _nibpStatus = SLNibpComplete;
-                    _nibpMeasuredAt = [NSDate date];
-                } else {
-                    // Senza polso il bracciale non rileva oscillazioni
-                    _nibpStatus = SLNibpError; _nibpError = @"no_pulse";
-                }
-                _revision++;
-            }
-        }
-        if (_muted && _mutedUntil > 0 && now >= _mutedUntil) {
-            _muted = NO; _mutedUntil = 0; _revision++;
-        }
-    }
-}
-
-static NSString *SLNibpStatusName(SLNibpStatus s) {
-    switch (s) {
-        case SLNibpMeasuring: return @"measuring";
-        case SLNibpComplete:  return @"complete";
-        case SLNibpError:     return @"error";
-        default:              return @"idle";
-    }
-}
-
-- (NSDictionary *)stateDictionary {
-    SLSnapshot *s = [self snapshot];
-    id null = [NSNull null];
-    NSDictionary *defib; @synchronized (self) { defib = [self defibDictionary:s.defib]; }
-    return @{
-        @"device_id": self.deviceId,
-        @"device_type": @"multiparameter",
-        @"product": @"SimulaFranz_Monitor",
-        @"version": ([[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"?"),
-        @"revision": @(s.revision),
-        @"monitor_on": @(s.devicePowered),
-        @"rhythm": s.rhythm,
-        @"heart_rate_bpm": @(s.heartRate),
-        @"displayed_heart_rate_bpm": s.displayedHeartRate >= 0 ? @(s.displayedHeartRate) : null,
-        @"pulse_present": @(s.pulsePresent),
-        @"spo2_percent": @(s.spo2),
-        @"spo2_signal_valid": @(s.spo2SignalSetting),
-        @"spo2_cuff_occluded": @(s.spo2CuffOccluded), @"art_cuff_occluded": @(s.artCuffOccluded),
-        @"sensor_sites": s.sensorSites ?: @{},
-        @"probe_connected": @(s.spo2Connected),
-        @"spo2_displayed": s.spo2Displayable ? @(s.spo2) : null,
-        @"spo2_low_perfusion": @(s.lowPerfusion),
-        // valori VERI impostati dall'istruttore; in ventilazione manuale il monitor mostra quelli misurati (sotto)
-        @"respiratory_rate_rpm": @((NSInteger)lround(s.respRateSet)), @"respiratory_rate_measured": @(s.respRate),
-        @"etco2_mmhg": @(s.etco2Set),
-        @"etco2_displayed": (s.etco2Connected && s.respRate > 0) ? @(s.etco2) : null,
-        @"systolic_mmhg": @(s.systolic),
-        @"diastolic_mmhg": @(s.diastolic),
-        @"nibp_systolic_mmhg": @(s.systolic),
-        @"nibp_diastolic_mmhg": @(s.diastolic),
-        @"art_displayed_systolic_mmhg": s.artDisplayedSystolic >= 0 ? @(s.artDisplayedSystolic) : null,
-        @"art_displayed_diastolic_mmhg": s.artDisplayedDiastolic >= 0 ? @(s.artDisplayedDiastolic) : null,
-        @"nibp_status": SLNibpStatusName(s.nibpStatus),
-        @"nibp_error": s.nibpError ?: null,
-        @"nibp_last_systolic_mmhg": s.nibpLastSystolic >= 0 ? @(s.nibpLastSystolic) : null,
-        @"nibp_last_diastolic_mmhg": s.nibpLastDiastolic >= 0 ? @(s.nibpLastDiastolic) : null,
-        @"sensors": @{ SLSensorECG: @(s.ecgConnected), SLSensorSpO2: @(s.spo2Connected),
-                       SLSensorNIBP: @(s.nibpConnected), SLSensorEtCO2: @(s.etco2Connected),
-                       SLSensorART: @(s.artConnected), SLSensorTemp: @(s.tempConnected), SLSensorPads: @(s.padsConnected),
-                       SLSensorOxi: @(s.oxiConnected) },
-        @"alarms_muted": @(s.alarmsMuted),
-        @"alarms_muted_remaining_s": @(s.alarmsMutedRemaining),
-        @"qrs_beep_enabled": @(s.qrsBeepEnabled),
-        @"volume_percent": @(s.volume),
-        @"simulation_running": @(s.simulationRunning),
-        @"scenario_time_s": @((NSInteger)floor(s.scenarioTime)),
-        @"supported_rhythms": [SimulationState supportedRhythms],
-        @"supported_sensors": [SimulationState supportedSensors],
-        @"alarm_limits": s.alarmLimits,
-        @"auto_physiology": @(s.autoPhysiology),
-        @"cpr_active": @(s.cprActive), @"ventilation_manual": @(s.ventilationManual), @"breaths_last_min": @(s.breathTimes.count),
-        @"pulse_rate_bpm": @(s.pulseRate),
-        @"alarm_enabled": s.alarmEnabled,
-        @"nibp_interval_min": @(s.nibpIntervalMin),
-        @"nibp_next_in_s": s.nibpIntervalMin > 0 ? @((NSInteger)ceil(MAX(0, s.nibpNextAt - self.clock()))) : null,
-        @"transitions": s.transitions,
-        @"chain": s.chain,
-        @"spo2_delay_s": @(s.spo2DelaySec),
-        @"spo2_acquiring": @(s.spo2Acquiring),
-        @"spo2_low_perfusion_flag": @(s.spo2LowPerfusionFlag),
-        @"patient_motion": @[@"off", @"light", @"strong"][(NSUInteger)MAX(0, MIN(2, s.patientMotion))], @"patient_motion_remaining_s": @(s.patientMotionRemaining), @"operator_touch": @(s.operatorTouch),
-        @"temperature_c": @(s.temperatureTenths / 10.0),
-        @"temperature_displayed": s.tempConnected ? @(s.temperatureTenths / 10.0) : null,
-        @"crt_s": @(s.crtTenths / 10.0),
-        @"crt_enabled": @(s.crtEnabled), @"crt_assess_seq": @(s.crtAssessSeq),
-        @"layout": s.layout ?: @"generic_icu",
-        @"layouts": [SimulationState layoutCatalog],
-        @"oximeter": @{ @"power": @(s.oxiPower), @"online": @(s.oxiOnline), @"sensor_connected": @(s.oxiConnected),
-                        @"sensor_since_s": s.oxiConnected ? @(floor(s.oxiSensorSince)) : null, @"site": s.sensorSites[SLSensorOxi] ?: null,
-                        @"cuff_occluded": @(s.oxiCuffOccluded), @"alarm_limits": s.oxiLimits ?: @{}, @"volume": @(s.oxiVolume),
-                        @"muted_remaining_s": @(s.oxiMutedRemaining) },
-        @"defib": defib,
-    };
 }
 
 @end

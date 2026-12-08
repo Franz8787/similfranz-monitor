@@ -1,10 +1,16 @@
 #import "SFLog.h"
 
+static SFLogSink gSink;
+SFLogSink SFLogGetSink(void) { @synchronized([NSObject class]) { return gSink; } }
+void SFLogSetSink(SFLogSink sink) { @synchronized([NSObject class]) { gSink = [sink copy]; } }
+
 void SFLog(NSString *format, ...) {
     va_list ap; va_start(ap, format);
     NSString *msg = [[NSString alloc] initWithFormat:format arguments:ap];
     va_end(ap);
     NSLog(@"[SimulaFranz] %@", msg);
+    SFLogSink sink = SFLogGetSink();
+    if (sink) sink(msg);
 
     static NSString *path; static NSDateFormatter *fmt; static dispatch_queue_t q;
     static dispatch_once_t once;

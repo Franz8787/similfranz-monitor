@@ -13,6 +13,7 @@ static const CGFloat kBarW = 420, kBarH = 6, kBarY = 620, kBase = 284;      // k
     UILabel *_status, *_percent, *_version;
     NSArray<NSArray *> *_stages; NSTimeInterval _minStage; void (^_done)(void);
     CGFloat _progress;
+    CADisplayLink *_pctLink;          // 05/12: la percentuale segue la barra disegnata, non il valore di arrivo
 }
 
 static double Gauss(double x, double c, double w) { double d = (x - c) / w; return exp(-d * d); }
@@ -151,8 +152,22 @@ static double Gauss(double x, double c, double w) { double d = (x - c) / w; retu
     [CATransaction commit];
     [_fill addAnimation:a forKey:@"load"];
     _progress = p;
-    _percent.text = [NSString stringWithFormat:@"%ld%%", (long)lround(p * 100)];
+    // richiesta utente 05/12: il numero non deve arrivare a 100 % prima della barra. Lo legge dalla barra mentre si anima.
+    if (!_pctLink) { _pctLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(pctTick)];
+        _pctLink.frameInterval = 2; [_pctLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes]; }
+    _pctLink.paused = NO;
 }
+- (void)pctTick {
+    CGFloat w = ((CALayer *)(_fill.presentationLayer ?: _fill)).bounds.size.width;
+    long pct = (long)floor(w / kBarW * 100 + 0.001);
+    _percent.text = [NSString stringWithFormat:@"%ld%%", pct];
+    if (![_fill animationForKey:@"load"] || !self.superview) {          // barra ferma: valore finale esatto, link in pausa
+        _percent.text = [NSString stringWithFormat:@"%ld%%", (long)lround(_progress * 100)];
+        _pctLink.paused = YES;
+        if (!self.superview) { [_pctLink invalidate]; _pctLink = nil; }
+    }
+}
+- (void)removeFromSuperview { [_pctLink invalidate]; _pctLink = nil; [super removeFromSuperview]; }
 
 - (void)setStatus:(NSString *)s {
     CATransition *f = [CATransition animation]; f.type = kCATransitionFade; f.duration = 0.5;
@@ -195,8 +210,9 @@ static double Gauss(double x, double c, double w) { double d = (x - c) / w; retu
     if (!self.superview) return;                                  // tolta dall'esterno (autotest): la catena si ferma
     NSUInteger n = _stages.count;
     if (i >= n) {
-        [self setProgress:1]; [self setStatus:@"Pronto"];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self setProgress:1];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self setStatus:@"Pronto"]; });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [UIView animateWithDuration:0.9 animations:^{ self.alpha = 0; } completion:^(BOOL f) {
                 [self removeFromSuperview]; if (self->_done) self->_done();
             }];

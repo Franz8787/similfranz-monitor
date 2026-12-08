@@ -195,6 +195,10 @@ static void SFRetire(MCSession *s) {
         }
         req.headers = h;
         SLHTTPResponse *resp = self->_handler ? self->_handler(req) : nil;
+        if (resp.stream) {   // «Sala» in diretta: un flusso non passa dal collegamento diretto (richiesta -> risposta JSON)
+            [self send:@{@"id": mid, @"status": @409, @"body": @{@"ok": @NO, @"error": @"live_wifi_only", @"message": @"La Sala si apre solo via Wi-Fi"}} to:peerID session:session];
+            return;
+        }
         id rbody = resp.body.length ? [NSJSONSerialization JSONObjectWithData:resp.body options:0 error:NULL] : nil;
         [self send:@{@"id": mid, @"status": @(resp ? resp.status : 500), @"body": rbody ?: @{@"ok": @NO, @"error": @"no response"}} to:peerID session:session];
     });

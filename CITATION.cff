@@ -14,7 +14,7 @@ authors:
     family-names: Palmisano
     alias: ilFranz
     orcid: "https://orcid.org/0009-0009-9368-0212"
-version: 0.14.1
+version: 0.15.0
 doi: 10.5281/zenodo.24232019
 identifiers:
   - type: doi
@@ -23,7 +23,7 @@ identifiers:
   - type: doi
     value: 10.5281/zenodo.24232020
     description: "Versione 0.14.1"
-date-released: 2026-11-14
+date-released: 2026-12-08
 license: GPL-3.0-only
 repository-code: "https://github.com/Franz8787/similfranz-monitor"
 url: "https://franz8787.github.io/similfranz-monitor/"

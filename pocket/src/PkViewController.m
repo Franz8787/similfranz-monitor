@@ -387,7 +387,7 @@ static const CGFloat W = 320, kTabH = 48;
     __weak PkViewController *me = self;
     if (_modeSec == 0) {
         if ([r isEqualToString:cur]) return;
-        [_m command:@"transition" value:@{@"rhythm": r, @"duration_s": @0} done:^(BOOL ok, NSString *e) { if (!ok) [me flash:e]; }];
+        [_m command:@"transition" value:@{@"rhythm": r, @"duration_s": @20, @"onset": @"auto"} done:^(BOOL ok, NSString *e) { if (!ok) [me flash:e]; }];
     } else _pendingRhythm = [r isEqualToString:_pendingRhythm] || [r isEqualToString:cur] ? nil : r;
     [self refresh];
 }

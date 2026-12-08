@@ -1,7 +1,9 @@
+// Portato da GalaxyTabActive2_Monitor/SimilFranz_Monitor_Android/core-engine/src/main/kotlin/it/simulafranz/core/SFControl.kt (cuore Android) — back-port 04/12/2026
 #import "SFControl.h"
+// Confrontato col Kotlin il 04/12/2026: logica identica. Corretti i booleani JSON (su armv7 @((BOOL)x) è un char, non true/false).
 
 static NSString *Ago(NSTimeInterval s) {
-    return s < 90 ? [NSString stringWithFormat:@"%ld s", (long)s] : [NSString stringWithFormat:@"%ld min", (long)lround(s / 60)];
+    return s < 90 ? [NSString stringWithFormat:@"%ld s", (long)s] : [NSString stringWithFormat:@"%ld min", (long)floor(s / 60 + 0.5)];
 }
 
 @implementation SFControl {
@@ -105,9 +107,9 @@ static NSString *Ago(NSTimeInterval s) {
         NSTimeInterval now = self.clock();
         if (!_ownerId) d = [@{@"active": @NO, @"mine": @NO} mutableCopy];
         else d = [@{@"active": @YES, @"name": _name, @"kind": _kind, @"transport": _transport,
-                    @"mine": @((BOOL)(cid && [_ownerId isEqualToString:cid])),
+                    @"mine": (cid && [_ownerId isEqualToString:cid]) ? @YES : @NO,
                     @"idle_s": @((NSInteger)(now - _seenAt)), @"action_idle_s": @((NSInteger)(now - _actedAt)),
-                    @"since_s": @((NSInteger)(now - _since)), @"protected": @((BOOL)(now - _actedAt <= _actionIdle))} mutableCopy];
+                    @"since_s": @((NSInteger)(now - _since)), @"protected": (now - _actedAt <= _actionIdle) ? @YES : @NO} mutableCopy];
         if (cid && [_lostId isEqualToString:cid] && now - _lostAt < 300) { d[@"lost_to"] = _lostTo; d[@"lost_ago_s"] = @((NSInteger)(now - _lostAt)); }
     }
     if (expired) [self notify];

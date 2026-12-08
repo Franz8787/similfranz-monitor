@@ -1,5 +1,7 @@
 // SimulaFranz_Monitor — avvio app, configurazione (PIN/porta), server HTTP e Bonjour.
 #import "AppDelegate.h"
+#import "SFMonitorUpdater.h"
+#import "SFPerfProbe.h"
 #import <QuartzCore/QuartzCore.h>
 #import "SimulationState.h"
 #import "APIController.h"
@@ -10,6 +12,8 @@
 #import "SFScenarioStore.h"
 #import "SFSessionLog.h"
 #import "SFPeerLink.h"
+#import "SFLiveCam.h"
+#import "SFArchive.h"
 
 static NSString *const kPinKey  = @"sf_pin";    // stesse chiavi di Settings.bundle
 static NSString *const kPortKey = @"sf_port";
@@ -71,6 +75,11 @@ static NSString *const kPortKey = @"sf_port";
         NSData *d = path ? [NSData dataWithContentsOfFile:path] : nil;
         if (d) files[name] = d; else SFLog(@"file controller mancante: %@", name);
     }
+    // miniature dei layout per la regia web (GET /thumbs/<id>.png): quelle presenti nel bundle
+    for (NSString *path in [[NSBundle mainBundle] pathsForResourcesOfType:@"png" inDirectory:@"web-console/thumbs"]) {
+        NSData *d = [NSData dataWithContentsOfFile:path];
+        if (d) files[[@"thumbs/" stringByAppendingString:path.lastPathComponent]] = d;
+    }
     _api = [[APIController alloc] initWithState:_state
                                     pinProvider:^NSString *{ return [AppDelegate currentPin]; }
                                     staticFiles:files];
@@ -85,12 +94,43 @@ static NSString *const kPortKey = @"sf_port";
     _api.updateRepo = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"SFUpdateRepo"] ?: @"";
     _api.appVersion = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"?";
     _api.edition = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"SFEdition"] ?: @"pubblica";
+    // 05/12/2026 aggiornamento con un clic da GitHub (SFMonitorUpdater/SFNetUpdate): avvio confermato all'aiutante, controllo giornaliero
+    SFMonitorUpdater *upd = [SFMonitorUpdater shared];
+    upd.api = _api; upd.repo = _api.updateRepo; upd.edition = _api.edition; upd.version = _api.appVersion;
+    [upd appStarted];
+    // ANDROID (storia sim 22/11): «Storia Sim», simulazioni salvate in <support>/similFranz/archivio/<id>.json
+    _api.archive = [[SFArchive alloc] initWithDir:[support stringByAppendingPathComponent:@"similFranz"]];
+    // ANDROID (dispositivi 29/11): batteria e volume di QUESTO iPad per il controller. Letti sul main thread (UIDevice) al più
+    // ogni 10 s come su Android, e passati già pronti alla coda dell'HTTP.
+    [UIDevice currentDevice].batteryMonitoringEnabled = YES;
+    __block NSDictionary *tabletCache = nil;
+    NSObject *tabletLock = [NSObject new];
+    SimulationState *stRef = _state;
+    void (^readTablet)(void) = ^{
+        UIDevice *dev = [UIDevice currentDevice];
+        NSMutableDictionary *d = [NSMutableDictionary dictionary];
+        if (dev.batteryLevel >= 0) d[@"battery"] = @((long)lround(dev.batteryLevel * 100));
+        d[@"charging"] = @((BOOL)(dev.batteryState == UIDeviceBatteryStateCharging || dev.batteryState == UIDeviceBatteryStateFull));
+        NSInteger vol = stRef.tabletVolumePercent;
+        if (vol >= 0) d[@"volume"] = @((long)vol);
+        @synchronized (tabletLock) { tabletCache = [d copy]; }
+    };
+    readTablet();
+    _api.tabletInfo = ^NSDictionary *{ @synchronized (tabletLock) { return tabletCache; } };
+    _api.monitorName = ^NSString *{ return [AppDelegate monitorName]; };      // 05/12: nome nella barra di stato della regia web
     __weak SFSessionLog *slog = _api.sessionLog;
-    [NSTimer scheduledTimerWithTimeInterval:1.0 target:[NSBlockOperation blockOperationWithBlock:^{ [slog observe]; }] selector:@selector(main) userInfo:nil repeats:YES];
+    __block NSInteger tabletTick = 0;
+    [NSTimer scheduledTimerWithTimeInterval:1.0 target:[NSBlockOperation blockOperationWithBlock:^{
+        CFTimeInterval pt = CACurrentMediaTime();
+        [slog observe];
+        [SFPerfProbe section:6 since:pt];
+        if (++tabletTick % 10 == 0) readTablet();
+    }] selector:@selector(main) userInfo:nil repeats:YES];
     __weak APIController *api = _api;
 
     _monitor = [[MonitorViewController alloc] initWithState:_state];
     _monitor.pinProvider = ^NSString *{ return [AppDelegate currentPin]; };
+    _monitor.sessionLog = _api.sessionLog;   // SFEcg12Tx: trasmissione della carta 12D nel registro
 
     // Un solo controller alla volta, su qualsiasi canale (web app, app nativa via Wi-Fi, app nativa in diretto)
     _api.control.onChange = ^{
@@ -128,6 +168,16 @@ static NSString *const kPortKey = @"sf_port";
     self.window.backgroundColor = [UIColor blackColor];
     self.window.rootViewController = _monitor;
     [self.window makeKeyAndVisible];
+
+    // «Sala» in diretta (INVENTARIO_porting/SALA_IPAD.md): GET /api/v1/live/video|audio|status -> SFLiveCam;
+    // finché fotocamera o microfono sono accesi il monitor mostra sempre «● IN DIRETTA».
+    _api.liveHandler = ^SLHTTPResponse *(NSString *k, NSString *q, BOOL (^ok)(void)) {
+        SFLiveBody b = nil;
+        SLHTTPResponse *r = [[SFLiveCam shared] responseForKind:k query:q allowed:ok body:&b];
+        r.stream = b; return r;
+    };
+    SFLiveBadge *liveBadge = [SFLiveBadge badgeInView:self.window];
+    [SFLiveCam shared].onIndicator = ^(BOOL cam, BOOL mic) { [liveBadge showCamera:cam mic:mic]; };
 
     [AppDelegate currentPin];   // genera il PIN al primo avvio
     [self startServer];
@@ -178,6 +228,8 @@ static NSString *const kPortKey = @"sf_port";
 
 // In background iOS sospende l'app: chiudo il socket e lo riapro al ritorno.
 - (void)applicationDidEnterBackground:(UIApplication *)application { [_api.sessionLog flush]; [self stopServer]; }
+- (void)applicationWillResignActive:(UIApplication *)application { [[SFLiveCam shared] stopAll]; }
+- (void)applicationWillTerminate:(UIApplication *)application { [[SFLiveCam shared] stopAll]; }
 - (void)applicationWillEnterForeground:(UIApplication *)application { [self startServer]; }
 - (void)applicationDidBecomeActive:(UIApplication *)application {
     application.idleTimerDisabled = YES;
@@ -186,6 +238,10 @@ static NSString *const kPortKey = @"sf_port";
 
 // simulafranz-monitor://selftest -> autotest dell'interfaccia del defibrillatore (log + screenshot in Caches/selftest)
 - (BOOL)application:(UIApplication *)app openURL:(NSURL *)url sourceApplication:(NSString *)src annotation:(id)ann {
+    if ([url.host isEqualToString:@"aggiornamenti"]) { [[SFMonitorUpdater shared] checkInteractive:YES]; return YES; }   // prove: come ☰ › Aggiornamenti › Controlla
+#ifdef SF_UPDATE_TEST_URL
+    if ([url.host isEqualToString:@"aggiorna-ora"]) { [[SFMonitorUpdater shared] runPendingForTest]; return YES; }        // solo build di prova
+#endif
     if ([url.host isEqualToString:@"selftest-extrah"]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self->_monitor runSelfTestExtraH]; });
     }

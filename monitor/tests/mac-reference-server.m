@@ -20,6 +20,13 @@ int main(int argc, const char *argv[]) {
             NSData *d = [NSData dataWithContentsOfFile:[webDir stringByAppendingPathComponent:n]];
             if (d) files[n] = d;
         }
+        // miniature dei layout (GET /thumbs/<id>.png), come AppDelegate sull'iPad
+        NSString *thumbs = [webDir stringByAppendingPathComponent:@"thumbs"];
+        for (NSString *n in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:thumbs error:nil] ?: @[]) {
+            if (![n hasSuffix:@".png"]) continue;
+            NSData *d = [NSData dataWithContentsOfFile:[thumbs stringByAppendingPathComponent:n]];
+            if (d) files[[@"thumbs/" stringByAppendingString:n]] = d;
+        }
         APIController *api = [[APIController alloc] initWithState:state pinProvider:^NSString *{ return pin; } staticFiles:files];
         api.scenarios = [[SFScenarioStore alloc] initWithPath:nil state:state];      // scenari di esempio, solo in memoria
         LocalHTTPServer *srv = [[LocalHTTPServer alloc] initWithPort:port handler:^SLHTTPResponse *(SLHTTPRequest *r) { return [api handle:r]; }];

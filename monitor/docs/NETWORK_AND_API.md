@@ -145,3 +145,15 @@ Dalla v0.3 lo stato contiene anche `temperature_c`, `temperature_displayed`, `cr
 ### App futura SimulaFranz_Controller su iPod touch®
 
 API HTTP/1.1 semplice, JSON, una richiesta per connessione: è utilizzabile da iOS 6 con `NSURLConnection`.
+
+## Aggiornamento con un clic (05/12/2026, solo iPad)
+
+- `GET /api/v1/update` ora dice anche `"upload": true` (il monitor accetta pacchetti a pezzi) e `"scenario_running"`.
+- `POST /api/v1/update/upload` — un controller con internet porta al monitor un pacchetto scaricato da GitHub sul
+  collegamento diretto. Corpo JSON `{"package", "size", "sha256", "offset", "data"}` (`data` = base64 di ≤ 32 KB), pezzi in
+  ordine (`409 {"expected": n}` se `offset` non è quello atteso). All'ultimo pezzo il SHA-256 deve tornare (altrimenti 400),
+  poi vale come `POST /api/v1/update`: il monitor si installa (202) o il pacchetto di Controller/Pocket resta conservato (200).
+- Il monitor NON si installa con uno scenario avviato e non finito (409), da nessuna strada; l'edizione deve coincidere
+  (privata ← solo privata, pubblica ← mai privata).
+- Fonte, manifest `latest.json` e controlli: `src/SFNetUpdate.h`. Prove senza GitHub: `tests/finto-github.py` con una build
+  `SF_UPDATE_TEST_URL=http://<ip del Mac>:8765 scripts/build.sh` (mai distribuita).

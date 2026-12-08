@@ -33,6 +33,10 @@ static void SFRetire(MCSession *s) {
     NSInteger _seq;
     BOOL _running;
     NSInteger _fails; NSTimer *_watch; CFTimeInterval _browseSince;
+    NSMutableDictionary<NSString *, void (^)(NSInputStream *, NSInteger, NSDictionary *)> *_streamWait;   // nome -> attesa del flusso
+    NSMutableDictionary<NSString *, NSInputStream *> *_streamEarly;   // flussi arrivati prima della risposta
+    NSMutableSet<NSString *> *_streamNoReply;   // flussi chiesti la cui risposta non è ancora arrivata
+    NSInteger _streamSeq;
 }
 
 - (instancetype)initWithDisplayName:(NSString *)name {
@@ -48,6 +52,7 @@ static void SFRetire(MCSession *s) {
         }
         _me = p;
         _found = [NSMutableArray array]; _peers = [NSMutableDictionary dictionary]; _pending = [NSMutableDictionary dictionary];
+        _streamWait = [NSMutableDictionary dictionary]; _streamEarly = [NSMutableDictionary dictionary]; _streamNoReply = [NSMutableSet set];
     }
     return self;
 }
@@ -102,7 +107,7 @@ static void OnMain(void (^b)(void)) { if ([NSThread isMainThread]) b(); else dis
         SFLinkMonitor *m = nil;
         for (SFLinkMonitor *x in self->_found) if ([x.name isEqualToString:n]) m = x;
         if (!m) { m = [SFLinkMonitor new]; m.name = n; [self->_found addObject:m]; }
-        m.deviceId = info[@"id"] ?: @""; m.version = info[@"ver"] ?: @"";
+        m.deviceId = info[@"id"] ?: @""; m.version = info[@"ver"] ?: @""; m.info = info;
         self->_peers[n] = peerID;
         SFLog(@"monitor trovato: \"%@\" (%@, v%@)", n, m.deviceId, m.version);
         [self changed];
@@ -136,6 +141,7 @@ static void OnMain(void (^b)(void)) { if ([NSThread isMainThread]) b(); else dis
     _session = [[MCSession alloc] initWithPeer:_me securityIdentity:nil encryptionPreference:MCEncryptionNone];
     _session.delegate = self;
     _target = p; _connectedName = [monitor.name copy]; _state = SFLinkConnecting; _lastError = nil;
+    _connectedInfo = [monitor.info copy]; _sessionGen++;
     [_browser invitePeer:p toSession:_session withContext:nil timeout:15];
     SFLog(@"invito a \"%@\"", monitor.name);
     [self changed];
@@ -151,9 +157,13 @@ static void OnMain(void (^b)(void)) { if ([NSThread isMainThread]) b(); else dis
 // chiude la sessione senza avvisare nessuno (chi chiama decide quando notificare il cambiamento)
 - (void)teardown {
     if (_session) { SFRetire(_session); _session = nil; }
-    _target = nil; _state = SFLinkIdle; _connectedName = nil;
+    _target = nil; _state = SFLinkIdle; _connectedName = nil; _connectedInfo = nil;
     NSDictionary *p = [_pending copy]; [_pending removeAllObjects];
     for (NSNumber *k in p) ((void (^)(NSInteger, NSDictionary *))p[k])(0, nil);
+    NSDictionary *w = [_streamWait copy]; [_streamWait removeAllObjects];
+    for (NSString *k in w) ((void (^)(NSInputStream *, NSInteger, NSDictionary *))w[k])(nil, 0, nil);
+    for (NSInputStream *st in _streamEarly.allValues) [st close];
+    [_streamEarly removeAllObjects]; [_streamNoReply removeAllObjects];
 }
 - (void)dropSession:(NSString *)error {
     [self teardown];
@@ -224,7 +234,54 @@ static void OnMain(void (^b)(void)) { if ([NSThread isMainThread]) b(); else dis
 }
 
 - (void)session:(MCSession *)session didReceiveCertificate:(NSArray *)certificate fromPeer:(MCPeerID *)peerID certificateHandler:(void (^)(BOOL))certificateHandler { certificateHandler(YES); }
-- (void)session:(MCSession *)session didReceiveStream:(NSInputStream *)stream withName:(NSString *)streamName fromPeer:(MCPeerID *)peerID {}
+#pragma mark - Flussi della «Sala»
+
+- (void)openStream:(NSString *)path headers:(NSDictionary *)headers completion:(void (^)(NSInputStream *, NSInteger, NSDictionary *))done {
+    if (_state != SFLinkConnected || !_target) { if (done) done(nil, 0, nil); return; }
+    NSString *name = [NSString stringWithFormat:@"sala-%ld-%u", (long)++_streamSeq, arc4random() % 100000];
+    __block BOOL finished = NO;
+    void (^finish)(NSInputStream *, NSInteger, NSDictionary *) = ^(NSInputStream *st, NSInteger status, NSDictionary *b) {
+        if (finished) { [st close]; return; }
+        finished = YES; [self->_streamWait removeObjectForKey:name]; [self->_streamNoReply removeObject:name];
+        if (done) done(st, status, b);
+    };
+    _streamWait[name] = [finish copy];
+    __block NSInteger gotStatus = -1;
+    NSNumber *rid = @(++_seq);
+    NSMutableDictionary *m = [@{@"id": rid, @"method": @"GET", @"path": path, @"stream": name} mutableCopy];
+    if (headers) m[@"headers"] = headers;
+    NSData *d = [NSJSONSerialization dataWithJSONObject:m options:0 error:NULL];
+    if (!d || ![_session sendData:d toPeers:@[_target] withMode:MCSessionSendDataReliable error:NULL]) { finish(nil, 0, nil); return; }
+    [_streamNoReply addObject:name];
+    __weak SFLink *weakSelf = self;
+    _pending[rid] = ^(NSInteger status, NSDictionary *b) {
+        SFLink *me = weakSelf; if (!me) return;
+        gotStatus = status; [me->_streamNoReply removeObject:name];
+        NSInputStream *early = me->_streamEarly[name];
+        if (early) { [me->_streamEarly removeObjectForKey:name]; finish(status == 200 ? early : nil, status, b); if (status != 200) [early close]; return; }
+        if (status != 200 || ![b[@"stream"] isEqual:name]) finish(nil, status, b);      // errore o monitor senza flussi diretti
+    };
+    // senza risposta in 3 s (kRequestTimeout, come le richieste) o senza flusso entro 5 s: si rinuncia
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kRequestTimeout * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        void (^cb)(NSInteger, NSDictionary *) = self->_pending[rid];
+        if (cb) { [self->_pending removeObjectForKey:rid]; cb(0, nil); }
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        NSInputStream *early = self->_streamEarly[name]; if (early) { [early close]; [self->_streamEarly removeObjectForKey:name]; }
+        finish(nil, gotStatus == 200 ? 0 : MAX(0, gotStatus), nil);
+    });
+}
+
+- (void)session:(MCSession *)session didReceiveStream:(NSInputStream *)stream withName:(NSString *)streamName fromPeer:(MCPeerID *)peerID {
+    OnMain(^{
+        if (session != self->_session) { [stream close]; return; }
+        void (^w)(NSInputStream *, NSInteger, NSDictionary *) = self->_streamWait[streamName];
+        if (!w) { [stream close]; return; }
+        // la risposta (200 con "stream") può arrivare prima o dopo il flusso: se è già arrivata, il flusso parte subito
+        if ([self->_streamNoReply containsObject:streamName]) self->_streamEarly[streamName] = stream;
+        else w(stream, 200, @{@"stream": streamName});
+    });
+}
 - (void)session:(MCSession *)session didStartReceivingResourceWithName:(NSString *)resourceName fromPeer:(MCPeerID *)peerID withProgress:(NSProgress *)progress {}
 - (void)session:(MCSession *)session didFinishReceivingResourceWithName:(NSString *)resourceName fromPeer:(MCPeerID *)peerID atURL:(NSURL *)localURL withError:(NSError *)error {}
 @end
