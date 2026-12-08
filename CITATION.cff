@@ -21,6 +21,9 @@ identifiers:
     value: 10.5281/zenodo.24232019
     description: "Tutte le versioni su Zenodo / All versions on Zenodo"
   - type: doi
+    value: 10.5281/zenodo.24971254
+    description: "Versione 0.15.0"
+  - type: doi
     value: 10.5281/zenodo.24232020
     description: "Versione 0.14.1"
 date-released: 2026-12-08
